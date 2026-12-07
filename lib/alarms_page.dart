@@ -1,0 +1,166 @@
+import 'package:flutter/material.dart';
+import 'store.dart';
+
+class AlarmsPage extends StatelessWidget {
+  final AppStore store;
+  const AlarmsPage({super.key, required this.store});
+
+  Future<void> _edit(BuildContext context, [CrowAlarm? existing]) async {
+    final t = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+          hour: existing?.hour ?? TimeOfDay.now().hour,
+          minute: existing?.minute ?? TimeOfDay.now().minute),
+      builder: (c, child) => MediaQuery(
+        data: MediaQuery.of(c).copyWith(alwaysUse24HourFormat: store.use24h),
+        child: child!,
+      ),
+    );
+    if (t == null || !context.mounted) return;
+
+    final days = <int>{...?existing?.days};
+    final label = TextEditingController(text: existing?.label ?? '');
+    String mission = existing?.mission ?? 'math';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setS) => AlertDialog(
+          title: Text(fmtTime(t.hour, t.minute, store.use24h)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: label,
+                decoration: const InputDecoration(hintText: 'Nombre (opcional)'),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (int i = 1; i <= 7; i++)
+                    FilterChip(
+                      label: Text(dayLetters[i - 1]),
+                      selected: days.contains(i),
+                      showCheckmark: false,
+                      onSelected: (v) =>
+                          setS(() => v ? days.add(i) : days.remove(i)),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(days.isEmpty ? 'Una sola vez' : 'Se repite',
+                  style: const TextStyle(fontSize: 12)),
+              const SizedBox(height: 16),
+              const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Misión para apagarla',
+                      style: TextStyle(fontWeight: FontWeight.w600))),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final e in missionNames.entries)
+                    ChoiceChip(
+                      label: Text(e.value),
+                      selected: mission == e.key,
+                      showCheckmark: false,
+                      onSelected: (_) => setS(() => mission = e.key),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(c, false),
+                child: const Text('Cancelar')),
+            TextButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: const Text('Guardar')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+
+    await store.upsert(CrowAlarm(
+      id: existing?.id ?? store.newId(),
+      hour: t.hour,
+      minute: t.minute,
+      days: days,
+      label: label.text.trim(),
+      mission: mission,
+      enabled: true,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Alarmas')),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => _edit(context),
+        child: const Icon(Icons.add),
+      ),
+      body: ListenableBuilder(
+        listenable: store,
+        builder: (context, _) {
+          if (store.alarms.isEmpty) {
+            return Center(
+                child: Text('Aún no hay alarmas',
+                    style: TextStyle(color: cs.onSurface.withOpacity(0.5))));
+          }
+          return ListView.separated(
+            itemCount: store.alarms.length,
+            separatorBuilder: (_, __) =>
+                Divider(height: 1, color: cs.onSurface.withOpacity(0.1)),
+            itemBuilder: (_, i) {
+              final a = store.alarms[i];
+              final sub = [
+                if (a.label.isNotEmpty) a.label,
+                missionNames[a.mission] ?? '',
+                a.days.isEmpty
+                    ? 'Una vez'
+                    : (a.days.length == 7
+                        ? 'Todos los días'
+                        : (a.days.toList()..sort())
+                            .map((d) => dayLetters[d - 1])
+                            .join(' ')),
+              ].join(' · ');
+              return Dismissible(
+                key: ValueKey(a.id),
+                direction: DismissDirection.endToStart,
+                background: Container(
+                  color: cs.onSurface,
+                  alignment: Alignment.centerRight,
+                  padding: const EdgeInsets.only(right: 24),
+                  child: Icon(Icons.delete_outline, color: cs.surface),
+                ),
+                onDismissed: (_) => store.remove(a),
+                child: ListTile(
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
+                  onTap: () => _edit(context, a),
+                  title: Text(
+                    fmtTime(a.hour, a.minute, store.use24h),
+                    style: TextStyle(
+                      fontSize: 38,
+                      fontWeight: FontWeight.w700,
+                      color: a.enabled
+                          ? cs.onSurface
+                          : cs.onSurface.withOpacity(0.3),
+                    ),
+                  ),
+                  subtitle: Text(sub),
+                  trailing: Switch(
+                      value: a.enabled, onChanged: (v) => store.toggle(a, v)),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
