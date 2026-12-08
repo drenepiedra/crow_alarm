@@ -1,9 +1,20 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:alarm/alarm.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const int kTestAlarmId = 999999;
+const String kDefaultSound = 'assets/crow.wav';
+
+const Map<String, String> soundNames = {
+  'assets/crow.wav': 'Cuervo',
+  'assets/alarm.wav': 'Clásico',
+  'assets/chime.wav': 'Suave',
+};
+
+String resolveSound(String? path) =>
+    (path != null && soundNames.containsKey(path)) ? path : kDefaultSound;
 
 class CrowAlarm {
   int id;
@@ -13,6 +24,7 @@ class CrowAlarm {
   bool enabled;
   String label;
   String mission; // none | math | shake
+  String? sound; // null = usar el sonido por defecto
 
   CrowAlarm({
     required this.id,
@@ -22,6 +34,7 @@ class CrowAlarm {
     this.enabled = true,
     this.label = '',
     this.mission = 'none',
+    this.sound,
   }) : days = days ?? {};
 
   DateTime nextTime() {
@@ -43,6 +56,7 @@ class CrowAlarm {
         'enabled': enabled,
         'label': label,
         'mission': mission,
+        'sound': sound,
       };
 
   factory CrowAlarm.fromJson(Map<String, dynamic> j) => CrowAlarm(
@@ -53,6 +67,7 @@ class CrowAlarm {
         enabled: j['enabled'],
         label: j['label'] ?? '',
         mission: j['mission'] ?? 'none',
+        sound: j['sound'] as String?,
       );
 }
 
@@ -61,6 +76,7 @@ class AppStore extends ChangeNotifier {
   bool use24h = true;
   bool dark = false;
   bool vibrate = true;
+  String defaultSound = kDefaultSound;
   Set<String> upDays = {};
   late SharedPreferences _p;
 
@@ -69,6 +85,7 @@ class AppStore extends ChangeNotifier {
     use24h = _p.getBool('use24h') ?? true;
     dark = _p.getBool('dark') ?? false;
     vibrate = _p.getBool('vibrate') ?? true;
+    defaultSound = resolveSound(_p.getString('sound'));
     upDays = (_p.getStringList('upDays') ?? []).toSet();
     final raw = _p.getString('alarms');
     if (raw != null) {
@@ -85,15 +102,25 @@ class AppStore extends ChangeNotifier {
     await _p.setBool('use24h', use24h);
     await _p.setBool('dark', dark);
     await _p.setBool('vibrate', vibrate);
+    await _p.setString('sound', defaultSound);
     await _p.setStringList('upDays', upDays.toList());
     notifyListeners();
   }
 
-  Future<void> setSettings({bool? h24, bool? isDark, bool? vib}) async {
+  Future<void> setSettings(
+      {bool? h24, bool? isDark, bool? vib, String? sound}) async {
+    final soundChanged = sound != null && resolveSound(sound) != defaultSound;
     use24h = h24 ?? use24h;
     dark = isDark ?? dark;
     vibrate = vib ?? vibrate;
+    if (sound != null) defaultSound = resolveSound(sound);
     await _save();
+    if (soundChanged) {
+      // Las alarmas que usan el sonido por defecto se reprograman.
+      for (final a in alarms.where((a) => a.enabled && a.sound == null)) {
+        await _schedule(a);
+      }
+    }
   }
 
   Future<void> _schedule(CrowAlarm a, {DateTime? at}) async {
@@ -101,7 +128,7 @@ class AppStore extends ChangeNotifier {
       alarmSettings: AlarmSettings(
         id: a.id,
         dateTime: at ?? a.nextTime(),
-        assetAudioPath: 'assets/alarm.wav',
+        assetAudioPath: resolveSound(a.sound ?? defaultSound),
         loopAudio: true,
         vibrate: vibrate,
         fadeDuration: 3.0,
@@ -112,6 +139,19 @@ class AppStore extends ChangeNotifier {
     );
   }
 
+  /// Vuelve a programar las alarmas activas que se perdieron (por ejemplo,
+  /// si el móvil estaba apagado a la hora del aviso o tras reiniciar la app).
+  Future<void> restoreSchedules() async {
+    for (final a in alarms.where((a) => a.enabled)) {
+      final saved = Alarm.getAlarm(a.id);
+      final stillScheduled =
+          saved != null && saved.dateTime.isAfter(DateTime.now());
+      if (stillScheduled) continue;
+      if (await Alarm.isRinging(a.id)) continue;
+      await _schedule(a);
+    }
+  }
+
   Future<void> upsert(CrowAlarm a) async {
     final i = alarms.indexWhere((x) => x.id == a.id);
     if (i >= 0) {
@@ -119,8 +159,8 @@ class AppStore extends ChangeNotifier {
     } else {
       alarms.add(a);
     }
-    alarms.sort((x, y) =>
-        (x.hour * 60 + x.minute).compareTo(y.hour * 60 + y.minute));
+    alarms.sort(
+        (x, y) => (x.hour * 60 + x.minute).compareTo(y.hour * 60 + y.minute));
     if (a.enabled) {
       await _schedule(a);
     } else {
@@ -145,17 +185,24 @@ class AppStore extends ChangeNotifier {
     await _save();
   }
 
-  int newId() => DateTime.now().millisecondsSinceEpoch ~/ 1000 % 900000;
+  int newId() {
+    final r = math.Random();
+    int id;
+    do {
+      id = 1 + r.nextInt(900000);
+    } while (id == kTestAlarmId || alarms.any((x) => x.id == id));
+    return id;
+  }
 
   /// Se llama cuando el usuario detiene una alarma que estaba sonando.
   Future<void> onStopped(int id) async {
     await Alarm.stop(id);
-    upDays.add(_key(DateTime.now()));
     final i = alarms.indexWhere((x) => x.id == id);
     if (i < 0) {
       await _save();
       return;
     }
+    if (id != kTestAlarmId) upDays.add(_key(DateTime.now()));
     final a = alarms[i];
     if (a.days.isEmpty) {
       a.enabled = false;
@@ -173,7 +220,8 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> testIn10s() async {
-    await _schedule(CrowAlarm(id: kTestAlarmId, hour: 0, minute: 0, label: 'Prueba'),
+    await _schedule(
+        CrowAlarm(id: kTestAlarmId, hour: 0, minute: 0, label: 'Prueba'),
         at: DateTime.now().add(const Duration(seconds: 10)));
   }
 
@@ -207,5 +255,9 @@ String fmtTime(int h, int m, bool use24h) {
   return '$hh:$mm ${h < 12 ? 'AM' : 'PM'}';
 }
 
-const missionNames = {'none': 'Sin misión', 'math': 'Mates', 'shake': 'Sacudir'};
+const missionNames = {
+  'none': 'Sin misión',
+  'math': 'Mates',
+  'shake': 'Sacudir'
+};
 const dayLetters = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];

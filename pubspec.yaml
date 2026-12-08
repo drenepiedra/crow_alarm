@@ -22,3 +22,5 @@ flutter:
   uses-material-design: true
   assets:
     - assets/alarm.wav
+    - assets/crow.wav
+    - assets/chime.wav

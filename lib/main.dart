@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:alarm/alarm.dart';
 import 'package:flutter/material.dart';
 import 'home_page.dart';
+import 'permissions.dart';
 import 'ring_page.dart';
 import 'store.dart';
 
@@ -12,6 +13,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Alarm.init();
   await store.load();
+  await store.restoreSchedules();
   runApp(const CrowAlarmApp());
 }
 
@@ -28,11 +30,25 @@ class _CrowAlarmAppState extends State<CrowAlarmApp> {
   @override
   void initState() {
     super.initState();
-    _sub = Alarm.ringStream.stream.listen((settings) {
-      navKey.currentState?.push(MaterialPageRoute(
-        builder: (_) => RingPage(alarmId: settings.id, store: store),
-      ));
+    // Se engancha tras el primer frame: si la app arranca con una alarma ya
+    // sonando (por ejemplo al tocar la notificación), el evento se conserva y
+    // el navegador ya existe para poder abrir la pantalla de la alarma.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _sub = Alarm.ringStream.stream.listen(_openRing);
+      AlarmPermissions.requestNotifications();
     });
+  }
+
+  void _openRing(AlarmSettings settings) {
+    final nav = navKey.currentState;
+    if (nav == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openRing(settings));
+      return;
+    }
+    nav.push(MaterialPageRoute(
+      builder: (_) => RingPage(alarmId: settings.id, store: store),
+    ));
   }
 
   @override
@@ -58,7 +74,7 @@ class _CrowAlarmAppState extends State<CrowAlarmApp> {
           foregroundColor: fg,
           elevation: 0,
           scrolledUnderElevation: 0),
-      dialogBackgroundColor: bg,
+      dialogTheme: DialogThemeData(backgroundColor: bg),
     );
   }
 

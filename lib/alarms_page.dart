@@ -21,54 +21,80 @@ class AlarmsPage extends StatelessWidget {
     final days = <int>{...?existing?.days};
     final label = TextEditingController(text: existing?.label ?? '');
     String mission = existing?.mission ?? 'math';
+    String? sound = existing?.sound;
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, setS) => AlertDialog(
           title: Text(fmtTime(t.hour, t.minute, store.use24h)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: label,
-                decoration: const InputDecoration(hintText: 'Nombre (opcional)'),
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 6,
-                children: [
-                  for (int i = 1; i <= 7; i++)
-                    FilterChip(
-                      label: Text(dayLetters[i - 1]),
-                      selected: days.contains(i),
-                      showCheckmark: false,
-                      onSelected: (v) =>
-                          setS(() => v ? days.add(i) : days.remove(i)),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(days.isEmpty ? 'Una sola vez' : 'Se repite',
-                  style: const TextStyle(fontSize: 12)),
-              const SizedBox(height: 16),
-              const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('Misión para apagarla',
-                      style: TextStyle(fontWeight: FontWeight.w600))),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                children: [
-                  for (final e in missionNames.entries)
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: label,
+                  decoration:
+                      const InputDecoration(hintText: 'Nombre (opcional)'),
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (int i = 1; i <= 7; i++)
+                      FilterChip(
+                        label: Text(dayLetters[i - 1]),
+                        selected: days.contains(i),
+                        showCheckmark: false,
+                        onSelected: (v) =>
+                            setS(() => v ? days.add(i) : days.remove(i)),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(days.isEmpty ? 'Una sola vez' : 'Se repite',
+                    style: const TextStyle(fontSize: 12)),
+                const SizedBox(height: 16),
+                const Text('Misión para apagarla',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final e in missionNames.entries)
+                      ChoiceChip(
+                        label: Text(e.value),
+                        selected: mission == e.key,
+                        showCheckmark: false,
+                        onSelected: (_) => setS(() => mission = e.key),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                const Text('Sonido',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  children: [
                     ChoiceChip(
-                      label: Text(e.value),
-                      selected: mission == e.key,
+                      label: Text(
+                          'Predeterminado (${soundNames[store.defaultSound]})'),
+                      selected: sound == null,
                       showCheckmark: false,
-                      onSelected: (_) => setS(() => mission = e.key),
+                      onSelected: (_) => setS(() => sound = null),
                     ),
-                ],
-              ),
-            ],
+                    for (final e in soundNames.entries)
+                      ChoiceChip(
+                        label: Text(e.value),
+                        selected: sound == e.key,
+                        showCheckmark: false,
+                        onSelected: (_) => setS(() => sound = e.key),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -81,6 +107,8 @@ class AlarmsPage extends StatelessWidget {
         ),
       ),
     );
+    final labelText = label.text.trim();
+    label.dispose();
     if (ok != true) return;
 
     await store.upsert(CrowAlarm(
@@ -88,8 +116,9 @@ class AlarmsPage extends StatelessWidget {
       hour: t.hour,
       minute: t.minute,
       days: days,
-      label: label.text.trim(),
+      label: labelText,
       mission: mission,
+      sound: sound,
       enabled: true,
     ));
   }
@@ -109,17 +138,19 @@ class AlarmsPage extends StatelessWidget {
           if (store.alarms.isEmpty) {
             return Center(
                 child: Text('Aún no hay alarmas',
-                    style: TextStyle(color: cs.onSurface.withOpacity(0.5))));
+                    style:
+                        TextStyle(color: cs.onSurface.withValues(alpha: 0.5))));
           }
           return ListView.separated(
             itemCount: store.alarms.length,
             separatorBuilder: (_, __) =>
-                Divider(height: 1, color: cs.onSurface.withOpacity(0.1)),
+                Divider(height: 1, color: cs.onSurface.withValues(alpha: 0.1)),
             itemBuilder: (_, i) {
               final a = store.alarms[i];
               final sub = [
                 if (a.label.isNotEmpty) a.label,
                 missionNames[a.mission] ?? '',
+                soundNames[resolveSound(a.sound ?? store.defaultSound)] ?? '',
                 a.days.isEmpty
                     ? 'Una vez'
                     : (a.days.length == 7
@@ -149,7 +180,7 @@ class AlarmsPage extends StatelessWidget {
                       fontWeight: FontWeight.w700,
                       color: a.enabled
                           ? cs.onSurface
-                          : cs.onSurface.withOpacity(0.3),
+                          : cs.onSurface.withValues(alpha: 0.3),
                     ),
                   ),
                   subtitle: Text(sub),

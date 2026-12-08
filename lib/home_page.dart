@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import 'alarms_page.dart';
 import 'crow_ring.dart';
+import 'permissions.dart';
 import 'settings_page.dart';
 import 'store.dart';
 
@@ -24,6 +24,20 @@ class _HomePageState extends State<HomePage> {
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      if (!await AlarmPermissions.canScheduleExactAlarms() && mounted) {
+        messenger.showSnackBar(const SnackBar(
+          content: Text(
+              'Activa "Alarmas y recordatorios" para que suene a la hora exacta'),
+          action: SnackBarAction(
+            label: 'Activar',
+            onPressed: AlarmPermissions.requestExactAlarms,
+          ),
+        ));
+      }
+    });
   }
 
   @override
@@ -38,7 +52,7 @@ class _HomePageState extends State<HomePage> {
     final diff = a.nextTime().difference(_now);
     final h = diff.inHours;
     final m = diff.inMinutes % 60;
-    final when = h > 0 ? 'en ${h} h ${m} min' : 'en ${m + 1} min';
+    final when = h > 0 ? 'en $h h $m min' : 'en ${m + 1} min';
     return '${fmtTime(a.hour, a.minute, widget.store.use24h)} · $when';
   }
 
@@ -64,7 +78,7 @@ class _HomePageState extends State<HomePage> {
                     shape: BoxShape.circle,
                     color: up ? cs.onSurface : Colors.transparent,
                     border: Border.all(
-                        color: cs.onSurface.withOpacity(today ? 1 : 0.2),
+                        color: cs.onSurface.withValues(alpha: today ? 1 : 0.2),
                         width: today ? 2 : 1.5),
                   ),
                   child: Text(dayLetters[i],
@@ -73,7 +87,8 @@ class _HomePageState extends State<HomePage> {
                           fontWeight: FontWeight.w700,
                           color: up
                               ? cs.surface
-                              : cs.onSurface.withOpacity(today ? 1 : 0.4))),
+                              : cs.onSurface
+                                  .withValues(alpha: today ? 1 : 0.4))),
                 );
               }),
           ],
@@ -83,14 +98,14 @@ class _HomePageState extends State<HomePage> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(Icons.local_fire_department_outlined,
-                size: 20, color: cs.onSurface.withOpacity(0.6)),
+                size: 20, color: cs.onSurface.withValues(alpha: 0.6)),
             const SizedBox(width: 4),
             Text(
                 streak == 0
                     ? 'Despierta hoy para empezar tu racha'
                     : 'Racha: $streak ${streak == 1 ? 'día' : 'días'}',
                 style: TextStyle(
-                    fontSize: 14, color: cs.onSurface.withOpacity(0.6))),
+                    fontSize: 14, color: cs.onSurface.withValues(alpha: 0.6))),
           ],
         ),
       ],
@@ -109,7 +124,8 @@ class _HomePageState extends State<HomePage> {
             child: Column(
               children: [
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -118,14 +134,16 @@ class _HomePageState extends State<HomePage> {
                         onPressed: () => Navigator.push(
                             context,
                             MaterialPageRoute(
-                                builder: (_) => AlarmsPage(store: widget.store))),
+                                builder: (_) =>
+                                    AlarmsPage(store: widget.store))),
                       ),
                       IconButton(
                         icon: const Icon(Icons.settings_outlined, size: 28),
                         onPressed: () => Navigator.push(
                             context,
                             MaterialPageRoute(
-                                builder: (_) => SettingsPage(store: widget.store))),
+                                builder: (_) =>
+                                    SettingsPage(store: widget.store))),
                       ),
                     ],
                   ),
@@ -149,7 +167,8 @@ class _HomePageState extends State<HomePage> {
                 const SizedBox(height: 6),
                 Text(_nextText(),
                     style: TextStyle(
-                        fontSize: 15, color: cs.onSurface.withOpacity(0.55))),
+                        fontSize: 15,
+                        color: cs.onSurface.withValues(alpha: 0.55))),
                 const SizedBox(height: 28),
                 _weekRow(cs),
                 const Spacer(flex: 1),

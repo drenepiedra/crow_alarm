@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
 import 'crow_ring.dart';
 import 'mission_page.dart';
@@ -40,10 +39,8 @@ class _RingPageState extends State<RingPage> {
 
   Future<void> _stop() async {
     if (_mission != 'none') {
-      final ok = await Navigator.push<bool>(
-          context,
-          MaterialPageRoute(
-              builder: (_) => MissionPage(mission: _mission)));
+      final ok = await Navigator.push<bool>(context,
+          MaterialPageRoute(builder: (_) => MissionPage(mission: _mission)));
       if (ok != true) return;
     }
     await widget.store.onStopped(widget.alarmId);
@@ -63,7 +60,8 @@ class _RingPageState extends State<RingPage> {
               const Spacer(),
               Text('¡Despierta!',
                   style: TextStyle(
-                      fontSize: 18, color: cs.onSurface.withOpacity(0.6))),
+                      fontSize: 18,
+                      color: cs.onSurface.withValues(alpha: 0.6))),
               FittedBox(
                 child: Text(
                   fmtTime(_now.hour, _now.minute, widget.store.use24h),
@@ -77,7 +75,8 @@ class _RingPageState extends State<RingPage> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
                 child: Row(
                   children: [
                     // Posponer solo si no hay misión: "el snooze se gana"
@@ -85,7 +84,8 @@ class _RingPageState extends State<RingPage> {
                       Expanded(
                         child: OutlinedButton(
                           style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 16)),
+                              padding:
+                                  const EdgeInsets.symmetric(vertical: 16)),
                           onPressed: () async {
                             await widget.store.snooze(widget.alarmId);
                             if (context.mounted) Navigator.pop(context);
@@ -115,7 +115,8 @@ class _RingPageState extends State<RingPage> {
                     border: Border.all(color: cs.onSurface, width: 2),
                     borderRadius: BorderRadius.circular(20)),
                 child: const Text('¡CRAAA!',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+                    style:
+                        TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
               ),
               const Expanded(flex: 4, child: CrowRing(speed: 2.5)),
             ],

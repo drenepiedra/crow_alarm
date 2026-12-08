@@ -100,7 +100,8 @@ class _MathMissionState extends State<MathMission> {
       children: [
         const SizedBox(height: 24),
         Text('Misión: mates  ${_done + 1}/$total',
-            style: TextStyle(color: cs.onSurface.withOpacity(0.6), fontSize: 16)),
+            style: TextStyle(
+                color: cs.onSurface.withValues(alpha: 0.6), fontSize: 16)),
         const Spacer(),
         Text('$_text = ?',
             style: const TextStyle(fontSize: 64, fontWeight: FontWeight.w800)),
@@ -109,17 +110,19 @@ class _MathMissionState extends State<MathMission> {
           width: 220,
           padding: const EdgeInsets.symmetric(vertical: 10),
           decoration: BoxDecoration(
-              border: Border(
-                  bottom: BorderSide(color: cs.onSurface, width: 3))),
+              border:
+                  Border(bottom: BorderSide(color: cs.onSurface, width: 3))),
           child: Text(_input.isEmpty ? ' ' : _input,
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 48, fontWeight: FontWeight.w700)),
+              style:
+                  const TextStyle(fontSize: 48, fontWeight: FontWeight.w700)),
         ),
         SizedBox(
             height: 28,
             child: _wrong
                 ? Text('Casi. Intenta otra vez',
-                    style: TextStyle(color: cs.onSurface.withOpacity(0.6)))
+                    style:
+                        TextStyle(color: cs.onSurface.withValues(alpha: 0.6)))
                 : null),
         const Spacer(),
         Padding(
@@ -200,7 +203,8 @@ class _ShakeMissionState extends State<ShakeMission> {
       children: [
         const SizedBox(height: 24),
         Text('Misión: sacude el teléfono',
-            style: TextStyle(color: cs.onSurface.withOpacity(0.6), fontSize: 16)),
+            style: TextStyle(
+                color: cs.onSurface.withValues(alpha: 0.6), fontSize: 16)),
         const Spacer(),
         Text('$_count/$target',
             style: const TextStyle(fontSize: 110, fontWeight: FontWeight.w800)),
@@ -212,7 +216,7 @@ class _ShakeMissionState extends State<ShakeMission> {
                 value: _count / target,
                 minHeight: 14,
                 color: cs.onSurface,
-                backgroundColor: cs.onSurface.withOpacity(0.12)),
+                backgroundColor: cs.onSurface.withValues(alpha: 0.12)),
           ),
         ),
         const Spacer(),
