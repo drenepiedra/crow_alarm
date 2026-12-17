@@ -11,10 +11,28 @@ final navKey = GlobalKey<NavigatorState>();
 final store = AppStore();
 
 const _eventsChannel = MethodChannel('crow_alarm/events');
+const _debugChannel = MethodChannel('crow_alarm/debug');
+
+void _log(String msg) {
+  try {
+    _debugChannel.invokeMethod('log', {'msg': msg});
+  } catch (_) {}
+}
 
 void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  runApp(const CrowAlarmApp());
+  runZonedGuarded(() {
+    FlutterError.onError = (details) {
+      _log('FlutterError: ${details.exceptionAsString()}');
+      FlutterError.presentError(details);
+    };
+    _log('main start');
+    WidgetsFlutterBinding.ensureInitialized();
+    _log('binding ok');
+    runApp(const CrowAlarmApp());
+    _log('runApp called');
+  }, (error, stack) {
+    _log('ZONE ERROR: $error\n$stack');
+  });
 }
 
 class CrowAlarmApp extends StatefulWidget {
@@ -43,6 +61,7 @@ class _CrowAlarmAppState extends State<CrowAlarmApp>
 
   Future<void> _bootstrap() async {
     if (!mounted) return;
+    _log('bootstrap start');
     _eventsChannel.setMethodCallHandler((call) async {
       if (call.method == 'alarmAction') {
         final args = call.arguments as Map?;
@@ -66,12 +85,19 @@ class _CrowAlarmAppState extends State<CrowAlarmApp>
         Alarm.init(),
         store.load(),
       ]).timeout(const Duration(seconds: 4));
-    } catch (_) {}
+      _log('alarm init + store load ok');
+    } catch (e) {
+      _log('alarm init / store load error: $e');
+    }
     try {
       await store.restoreSchedules().timeout(const Duration(seconds: 3));
-    } catch (_) {}
+      _log('restoreSchedules ok');
+    } catch (e) {
+      _log('restoreSchedules error: $e');
+    }
     if (!mounted) return;
     setState(() => _ready = true);
+    _log('ready=true (UI home)');
 
     try {
       await _eventsChannel.invokeMethod('ready');

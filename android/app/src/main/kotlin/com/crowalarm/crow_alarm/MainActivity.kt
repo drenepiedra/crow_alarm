@@ -2,7 +2,10 @@ package com.crowalarm.crow_alarm
 
 import android.Manifest
 import android.app.AlarmManager
+import android.app.AlertDialog
 import android.app.NotificationManager
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +13,9 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
 import com.crowalarm.crow_alarm.widgets.CrowWidgetData
@@ -29,10 +35,14 @@ class MainActivity : FlutterActivity() {
     private val soundChannelName = "crow_alarm/sound"
     private val backupChannelName = "crow_alarm/backup"
     private val photoChannelName = "crow_alarm/photo"
+    private val debugChannelName = "crow_alarm/debug"
 
     private var ringChannel: MethodChannel? = null
     private var eventsChannel: MethodChannel? = null
     private var ringActive = false
+    private var uiDisplayed = false
+    private var logUri: Uri? = null
+    private val logLock = Any()
 
     private var recorder: MediaRecorder? = null
     private var recordingPath: String? = null
@@ -50,9 +60,107 @@ class MainActivity : FlutterActivity() {
         var nativeActionSink: ((String, Int) -> Unit)? = null
     }
 
+    private fun log(msg: String) {
+        synchronized(logLock) {
+            try {
+                val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(Date())
+                val line = "$stamp $msg\n"
+                val file = File(getExternalFilesDir(null), "crow_startup.log")
+                file.appendText(line)
+                val all = file.readText()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    var uri = logUri
+                    if (uri == null) {
+                        try {
+                            contentResolver.query(
+                                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                arrayOf(MediaStore.MediaColumns._ID),
+                                "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                                arrayOf("crow_alarm_log.txt"),
+                                null
+                            )?.use { cursor ->
+                                if (cursor.moveToFirst()) {
+                                    uri = ContentUris.withAppendedId(
+                                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                        cursor.getLong(0)
+                                    )
+                                }
+                            }
+                        } catch (_: Throwable) {
+                        }
+                        if (uri == null) {
+                            val values = ContentValues().apply {
+                                put(MediaStore.MediaColumns.DISPLAY_NAME, "crow_alarm_log.txt")
+                                put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                                put(
+                                    MediaStore.MediaColumns.RELATIVE_PATH,
+                                    android.os.Environment.DIRECTORY_DOWNLOADS
+                                )
+                            }
+                            uri = contentResolver.insert(
+                                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                values
+                            )
+                        }
+                        logUri = uri
+                    }
+                    val target = uri
+                    if (target != null) {
+                        contentResolver.openOutputStream(target, "wt")?.use { out ->
+                            out.write(all.toByteArray())
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun errorDialog(message: String) {
+        try {
+            AlertDialog.Builder(this)
+                .setTitle("Error al iniciar Crow Alarm")
+                .setMessage(message.take(1800))
+                .setPositiveButton("OK", null)
+                .show()
+        } catch (_: Throwable) {
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        AlarmNative.repairPrefs(applicationContext)
-        super.onCreate(savedInstanceState)
+        log("onCreate start")
+        try {
+            AlarmNative.repairPrefs(applicationContext)
+            log("repairPrefs ok")
+        } catch (t: Throwable) {
+            log("repairPrefs error: $t")
+        }
+        try {
+            super.onCreate(savedInstanceState)
+            log("onCreate after super")
+        } catch (t: Throwable) {
+            log("onCreate super error: $t")
+            throw t
+        }
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (!uiDisplayed && !isFinishing && !isDestroyed) {
+                log("Flutter UI not displayed after 8s")
+                val file = File(getExternalFilesDir(null), "crow_startup.log")
+                val text = try { file.readText() } catch (_: Throwable) { "sin log" }
+                errorDialog(text)
+            }
+        }, 8000)
+    }
+
+    override fun onFlutterUiDisplayed() {
+        uiDisplayed = true
+        log("onFlutterUiDisplayed")
+        super.onFlutterUiDisplayed()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        log("onResume")
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -69,8 +177,20 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        log("configureFlutterEngine start")
         super.configureFlutterEngine(flutterEngine)
+        log("configureFlutterEngine super ok")
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+
+        MethodChannel(messenger, debugChannelName)
+            .setMethodCallHandler { call, result ->
+                if (call.method == "log") {
+                    log("DART: " + (call.argument<String>("msg") ?: ""))
+                    result.success(true)
+                } else {
+                    result.notImplemented()
+                }
+            }
 
         eventsChannel = MethodChannel(messenger, eventsChannelName)
         eventsChannel?.setMethodCallHandler { call, result ->
