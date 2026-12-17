@@ -124,6 +124,7 @@ class AppStore extends ChangeNotifier {
   Map<String, String> customSounds = {};
   Set<String> upDays = {};
   bool _maintenanceDirty = false;
+  bool _ready = false;
   late SharedPreferences _p;
 
   Map<String, String> get soundOptions => {...soundNames, ...customSounds};
@@ -138,6 +139,7 @@ class AppStore extends ChangeNotifier {
 
   Future<void> load() async {
     _p = await SharedPreferences.getInstance();
+    _ready = true;
     use24h = _p.getBool('use24h') ?? true;
     dark = _p.getBool('dark') ?? false;
     vibrate = _p.getBool('vibrate') ?? true;
@@ -164,12 +166,20 @@ class AppStore extends ChangeNotifier {
       }
     }
     defaultSound = resolveSound(_p.getString('sound'), customSounds);
-    upDays = (_p.getStringList('upDays') ?? []).toSet();
+    try {
+      upDays = (_p.getStringList('upDays') ?? []).toSet();
+    } catch (_) {
+      upDays = {};
+    }
     final raw = _p.getString('alarms');
     if (raw != null) {
-      alarms = (jsonDecode(raw) as List)
-          .map((e) => CrowAlarm.fromJson(e as Map<String, dynamic>))
-          .toList();
+      try {
+        alarms = (jsonDecode(raw) as List)
+            .map((e) => CrowAlarm.fromJson(e as Map<String, dynamic>))
+            .toList();
+      } catch (_) {
+        alarms = [];
+      }
     }
     _resetFreezesIfNeeded();
     _applyFreezeIfNeeded();
@@ -181,6 +191,7 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> _save() async {
+    if (!_ready) return;
     await _p.setString(
         'alarms', jsonEncode(alarms.map((a) => a.toJson()).toList()));
     await _p.setBool('use24h', use24h);

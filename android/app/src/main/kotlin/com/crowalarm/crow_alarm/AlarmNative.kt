@@ -32,7 +32,8 @@ object AlarmNative {
     const val NOTICE_LEAD_KEY = "flutter.upcomingLeadMinutes"
 
     const val PLUGIN_KEY_PREFIX = "flutter.__alarm_id__"
-    const val LIST_PREFIX = "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIGxpc3Qu!"
+    const val LIST_PREFIX = "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIGxpc3Qu"
+    const val JSON_LIST_PREFIX = "$LIST_PREFIX!"
     const val DEFAULT_SOUND = "assets/crow.wav"
     const val ALARM_RECEIVER_CLASS = "com.gdelataillade.alarm.alarm.AlarmReceiver"
     const val ALARM_SERVICE_CLASS = "com.gdelataillade.alarm.alarm.AlarmService"
@@ -360,40 +361,53 @@ object AlarmNative {
         if (editor == null) e.apply()
     }
 
-    /// Lee `upDays` tanto en el formato nativo de shared_preferences
-    /// (prefijo + lista Java serializada en Base64) como en el JSON antiguo
-    /// que escribía la versión nativa anterior.
-    fun decodeStringList(raw: String): MutableSet<String> {
-        val set = mutableSetOf<String>()
-        if (raw.startsWith(LIST_PREFIX)) {
-            val payload = raw.substring(LIST_PREFIX.length)
-            if (payload.startsWith("!")) {
-                return parseJsonList(payload.substring(1))
+    /// Decodifica una lista en el formato de plataforma de shared_preferences
+    /// (prefijo + lista Java serializada en Base64). Devuelve null si no es
+    /// válida.
+    private fun decodePlatformList(payload: String): MutableSet<String>? {
+        return try {
+            val bytes = android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
+            java.io.ObjectInputStream(java.io.ByteArrayInputStream(bytes)).use { ois ->
+                val list = ois.readObject() as? List<*>
+                val set = mutableSetOf<String>()
+                list?.forEach { if (it is String) set.add(it) }
+                set
             }
-            try {
-                val bytes = android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
-                java.io.ObjectInputStream(java.io.ByteArrayInputStream(bytes)).use { ois ->
-                    val list = ois.readObject() as? List<*>
-                    list?.forEach { if (it is String) set.add(it) }
-                }
-                return set
-            } catch (_: Exception) {
-                // Formato antiguo: prefijo + JSON.
-                return parseJsonList(payload)
-            }
+        } catch (_: Exception) {
+            null
         }
-        return parseJsonList(raw)
     }
 
-    private fun parseJsonList(json: String): MutableSet<String> {
-        val set = mutableSetOf<String>()
+    private fun parseJsonListOrNull(json: String): MutableSet<String>? {
         return try {
             val arr = JSONArray(json)
+            val set = mutableSetOf<String>()
             for (i in 0 until arr.length()) set.add(arr.optString(i))
             set
         } catch (_: Exception) {
-            mutableSetOf()
+            null
         }
+    }
+
+    private fun parseJsonList(json: String): MutableSet<String> =
+        parseJsonListOrNull(json) ?: mutableSetOf()
+
+    /// Lee `upDays` aceptando el formato de plataforma, el formato JSON con
+    /// prefijo `!` que llegó a guardar una versión nativa anterior y el JSON
+    /// antiguo con el prefijo corto.
+    fun decodeStringList(raw: String): MutableSet<String> {
+        if (raw.startsWith(JSON_LIST_PREFIX)) {
+            val payload = raw.substring(JSON_LIST_PREFIX.length)
+            parseJsonListOrNull(payload)?.let { return it }
+            decodePlatformList(payload)?.let { return it }
+            return mutableSetOf()
+        }
+        if (raw.startsWith(LIST_PREFIX)) {
+            val payload = raw.substring(LIST_PREFIX.length)
+            decodePlatformList(payload)?.let { return it }
+            return parseJsonList(payload)
+        }
+        return parseJsonList(raw)
     }
 
     fun readUpDays(p: SharedPreferences): MutableSet<String> {
@@ -402,8 +416,8 @@ object AlarmNative {
     }
 
     /// Escribe `upDays` con el mismo formato que usa shared_preferences en
-    /// Android (prefijo + lista Java serializada en Base64), para que Flutter
-    /// pueda leerla sin errores con `getStringList`.
+    /// Android (prefijo de lista de plataforma + lista Java serializada en
+    /// Base64), para que Flutter la lea como List<String>.
     fun encodeStringList(values: List<String>): String {
         val baos = java.io.ByteArrayOutputStream()
         java.io.ObjectOutputStream(baos).use { oos ->
@@ -416,24 +430,16 @@ object AlarmNative {
         return LIST_PREFIX + encoded
     }
 
-    /// Repara valores que la versión anterior guardaba con prefijo + JSON y
-    /// que hacían fallar `SharedPreferences.getInstance()` al arrancar.
+    /// Repara valores de `upDays` que no estén en el formato de plataforma y
+    /// que hacen que Flutter falle al leerlos, dejando la pantalla en negro.
     fun repairPrefs(context: Context) {
         val p = prefs(context)
         val raw = p.getString(UP_DAYS_KEY, null) ?: return
-        if (!raw.startsWith(LIST_PREFIX)) return
-        val payload = raw.substring(LIST_PREFIX.length)
-        if (payload.startsWith("!")) return
-        val validPlatform = try {
-            val bytes = android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
-            java.io.ObjectInputStream(java.io.ByteArrayInputStream(bytes)).use { ois ->
-                ois.readObject() is List<*>
-            }
-        } catch (_: Exception) {
-            false
-        }
+        val platformPrefix = raw.startsWith(LIST_PREFIX) && !raw.startsWith(JSON_LIST_PREFIX)
+        val validPlatform = platformPrefix &&
+            decodePlatformList(raw.substring(LIST_PREFIX.length)) != null
         if (validPlatform) return
-        val days = parseJsonList(payload)
+        val days = decodeStringList(raw)
         p.edit().putString(UP_DAYS_KEY, encodeStringList(days.toList())).commit()
     }
 

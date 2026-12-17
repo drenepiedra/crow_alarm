@@ -14,9 +14,15 @@ const _eventsChannel = MethodChannel('crow_alarm/events');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Alarm.init();
-  await store.load();
-  await store.restoreSchedules();
+  try {
+    await Alarm.init();
+  } catch (_) {}
+  try {
+    await store.load();
+  } catch (_) {}
+  try {
+    await store.restoreSchedules();
+  } catch (_) {}
   runApp(const CrowAlarmApp());
 }
 
