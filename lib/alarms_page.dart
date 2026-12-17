@@ -79,12 +79,12 @@ class AlarmsPage extends StatelessWidget {
                   children: [
                     ChoiceChip(
                       label: Text(
-                          'Predeterminado (${soundNames[store.defaultSound]})'),
+                          'Predeterminado (${store.soundLabel(store.defaultSound)})'),
                       selected: sound == null,
                       showCheckmark: false,
                       onSelected: (_) => setS(() => sound = null),
                     ),
-                    for (final e in soundNames.entries)
+                    for (final e in store.soundOptions.entries)
                       ChoiceChip(
                         label: Text(e.value),
                         selected: sound == e.key,
@@ -119,7 +119,7 @@ class AlarmsPage extends StatelessWidget {
       label: labelText,
       mission: mission,
       sound: sound,
-      enabled: true,
+      enabled: existing?.enabled ?? true,
     ));
   }
 
@@ -150,7 +150,9 @@ class AlarmsPage extends StatelessWidget {
               final sub = [
                 if (a.label.isNotEmpty) a.label,
                 missionNames[a.mission] ?? '',
-                soundNames[resolveSound(a.sound ?? store.defaultSound)] ?? '',
+                store.soundLabel(a.sound ?? store.defaultSound),
+                if (a.skipUntil != null && a.skipUntil!.isAfter(DateTime.now()))
+                  'Próxima saltada',
                 a.days.isEmpty
                     ? 'Una vez'
                     : (a.days.length == 7
@@ -168,7 +170,20 @@ class AlarmsPage extends StatelessWidget {
                   padding: const EdgeInsets.only(right: 24),
                   child: Icon(Icons.delete_outline, color: cs.surface),
                 ),
-                onDismissed: (_) => store.remove(a),
+                onDismissed: (_) {
+                  final messenger = ScaffoldMessenger.of(context);
+                  store.remove(a);
+                  messenger
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(SnackBar(
+                      content: Text(
+                          'Alarma ${fmtTime(a.hour, a.minute, store.use24h)} borrada'),
+                      action: SnackBarAction(
+                        label: 'Deshacer',
+                        onPressed: () => store.upsert(a),
+                      ),
+                    ));
+                },
                 child: ListTile(
                   contentPadding:
                       const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
@@ -184,8 +199,53 @@ class AlarmsPage extends StatelessWidget {
                     ),
                   ),
                   subtitle: Text(sub),
-                  trailing: Switch(
-                      value: a.enabled, onChanged: (v) => store.toggle(a, v)),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      PopupMenuButton<String>(
+                        tooltip: 'Más opciones',
+                        onSelected: (v) async {
+                          if (v == 'skip') {
+                            await store.skipNext(a);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(a.days.isEmpty
+                                      ? 'Alarma saltada y desactivada'
+                                      : 'Se saltará la próxima vez que suene'),
+                                ),
+                              );
+                            }
+                          } else if (v == 'delete') {
+                            final messenger = ScaffoldMessenger.of(context);
+                            await store.remove(a);
+                            messenger.showSnackBar(SnackBar(
+                              content: Text(
+                                  'Alarma ${fmtTime(a.hour, a.minute, store.use24h)} borrada'),
+                              action: SnackBarAction(
+                                label: 'Deshacer',
+                                onPressed: () => store.upsert(a),
+                              ),
+                            ));
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          if (a.enabled)
+                            const PopupMenuItem(
+                              value: 'skip',
+                              child: Text('Saltar la próxima'),
+                            ),
+                          const PopupMenuItem(
+                            value: 'delete',
+                            child: Text('Eliminar'),
+                          ),
+                        ],
+                      ),
+                      Switch(
+                          value: a.enabled,
+                          onChanged: (v) => store.toggle(a, v)),
+                    ],
+                  ),
                 ),
               );
             },

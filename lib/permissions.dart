@@ -16,6 +16,16 @@ class AlarmPermissions {
     } catch (_) {}
   }
 
+  static Future<bool> areNotificationsEnabled() async {
+    if (!_isAndroid) return true;
+    try {
+      return await _channel.invokeMethod<bool>('areNotificationsEnabled') ??
+          true;
+    } catch (_) {
+      return true;
+    }
+  }
+
   static Future<bool> canScheduleExactAlarms() async {
     if (!_isAndroid) return true;
     try {
@@ -24,6 +34,13 @@ class AlarmPermissions {
     } catch (_) {
       return true;
     }
+  }
+
+  static Future<void> openNotificationSettings() async {
+    if (!_isAndroid) return;
+    try {
+      await _channel.invokeMethod('openNotificationSettings');
+    } catch (_) {}
   }
 
   static Future<void> requestExactAlarms() async {

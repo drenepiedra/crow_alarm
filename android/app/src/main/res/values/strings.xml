@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Despertador Cuervo</string>
+    <string name="widget_alarm_label">Cuervo · Próxima alarma</string>
+    <string name="widget_alarm_description">Muestra la próxima alarma y cuánto falta.</string>
+    <string name="widget_streak_label">Cuervo · Racha</string>
+    <string name="widget_streak_description">Muestra tu racha de días despertando y la semana.</string>
+    <string name="widget_combined_label">Cuervo · Alarma y racha</string>
+    <string name="widget_combined_description">Widget grande con próxima alarma, racha y semana.</string>
+</resources>
