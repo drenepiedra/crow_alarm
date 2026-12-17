@@ -12,17 +12,8 @@ final store = AppStore();
 
 const _eventsChannel = MethodChannel('crow_alarm/events');
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  try {
-    await Alarm.init();
-  } catch (_) {}
-  try {
-    await store.load();
-  } catch (_) {}
-  try {
-    await store.restoreSchedules();
-  } catch (_) {}
   runApp(const CrowAlarmApp());
 }
 
@@ -38,45 +29,67 @@ class _CrowAlarmAppState extends State<CrowAlarmApp>
   StreamSubscription<AlarmSettings>? _sub;
   int? _openRingId;
   bool _askedPermissions = false;
+  bool _ready = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Se engancha tras el primer frame: si la app arranca con una alarma ya
-    // sonando (por ejemplo al tocar la notificación), el evento se conserva y
-    // el navegador ya existe para poder abrir la pantalla de la alarma.
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      _eventsChannel.setMethodCallHandler((call) async {
-        if (call.method == 'alarmAction') {
-          final args = call.arguments as Map?;
-          final id = args?['id'] as int?;
-          final action = args?['action'] as String?;
-          if (id != null) {
-            if (action == 'stop') {
-              await store.forceStop(id);
-            } else {
-              await store.snooze(id);
-            }
-            navKey.currentState?.popUntil((r) => r.isFirst);
+    // La interfaz se pinta de inmediato. La inicialización pesada (plugins,
+    // preferencias, alarmas) se hace después y con tiempo máximo de espera,
+    // para que ningún fallo de un plugin deje la pantalla en blanco o negra.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _bootstrap());
+  }
+
+  Future<void> _bootstrap() async {
+    if (!mounted) return;
+    _eventsChannel.setMethodCallHandler((call) async {
+      if (call.method == 'alarmAction') {
+        final args = call.arguments as Map?;
+        final id = args?['id'] as int?;
+        final action = args?['action'] as String?;
+        if (id != null) {
+          if (action == 'stop') {
+            await store.forceStop(id);
+          } else {
+            await store.snooze(id);
           }
+          navKey.currentState?.popUntil((r) => r.isFirst);
         }
-        return null;
-      });
-      try {
-        await _eventsChannel.invokeMethod('ready');
-      } catch (_) {}
-      _sub = Alarm.ringStream.stream.listen((s) => _openRing(s.id));
-      await store.refreshDaily();
-      await store.pushWidgets();
-      // Si el aviso nativo no llegó (app cerrada, evento perdido...) nos
-      // fijamos directamente en si hay alguna alarma sonando ahora mismo.
-      await _syncRinging();
-      if (!mounted) return;
-      AlarmPermissions.requestNotifications();
-      await _checkPermissions();
+      }
+      return null;
     });
+    _sub = Alarm.ringStream.stream.listen((s) => _openRing(s.id));
+
+    try {
+      await Future.wait([
+        Alarm.init(),
+        store.load(),
+      ]).timeout(const Duration(seconds: 4));
+    } catch (_) {}
+    try {
+      await store.restoreSchedules().timeout(const Duration(seconds: 3));
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _ready = true);
+
+    try {
+      await _eventsChannel.invokeMethod('ready');
+    } catch (_) {}
+    try {
+      await store.refreshDaily();
+    } catch (_) {}
+    try {
+      await store.pushWidgets();
+    } catch (_) {}
+    // Si el aviso nativo no llegó (app cerrada, evento perdido...) nos
+    // fijamos directamente en si hay alguna alarma sonando ahora mismo.
+    try {
+      await _syncRinging();
+    } catch (_) {}
+    if (!mounted) return;
+    AlarmPermissions.requestNotifications();
+    await _checkPermissions();
   }
 
   /// Pregunta al plugin nativo si hay una alarma sonando y, si es así, abre
@@ -207,7 +220,25 @@ class _CrowAlarmAppState extends State<CrowAlarmApp>
         themeMode: store.dark ? ThemeMode.dark : ThemeMode.light,
         theme: _theme(Brightness.light),
         darkTheme: _theme(Brightness.dark),
-        home: HomePage(store: store),
+        home: _ready
+            ? HomePage(store: store)
+            : const Scaffold(
+                body: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('Despertador Cuervo',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                      SizedBox(height: 16),
+                      SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
       ),
     );
   }

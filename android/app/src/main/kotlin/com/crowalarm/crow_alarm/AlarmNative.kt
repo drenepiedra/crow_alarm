@@ -415,30 +415,21 @@ object AlarmNative {
         return decodeStringList(raw)
     }
 
-    /// Escribe `upDays` con el mismo formato que usa shared_preferences en
-    /// Android (prefijo de lista de plataforma + lista Java serializada en
-    /// Base64), para que Flutter la lea como List<String>.
-    fun encodeStringList(values: List<String>): String {
-        val baos = java.io.ByteArrayOutputStream()
-        java.io.ObjectOutputStream(baos).use { oos ->
-            oos.writeObject(java.util.ArrayList(values))
-        }
-        val encoded = android.util.Base64.encodeToString(
-            baos.toByteArray(),
-            android.util.Base64.DEFAULT
-        )
-        return LIST_PREFIX + encoded
-    }
+    /// Escribe `upDays` en el formato JSON que usa shared_preferences de
+    /// Flutter (prefijo JSON de lista + array JSON).
+    fun encodeStringList(values: List<String>): String =
+        JSON_LIST_PREFIX + JSONArray(values).toString()
 
-    /// Repara valores de `upDays` que no estén en el formato de plataforma y
-    /// que hacen que Flutter falle al leerlos, dejando la pantalla en negro.
+    /// Repara valores de `upDays` que no estén en el formato JSON esperado
+    /// por Flutter y que pueden hacerle fallar al leerlos.
     fun repairPrefs(context: Context) {
         val p = prefs(context)
         val raw = p.getString(UP_DAYS_KEY, null) ?: return
-        val platformPrefix = raw.startsWith(LIST_PREFIX) && !raw.startsWith(JSON_LIST_PREFIX)
-        val validPlatform = platformPrefix &&
-            decodePlatformList(raw.substring(LIST_PREFIX.length)) != null
-        if (validPlatform) return
+        if (raw.startsWith(JSON_LIST_PREFIX) &&
+            parseJsonListOrNull(raw.substring(JSON_LIST_PREFIX.length)) != null
+        ) {
+            return
+        }
         val days = decodeStringList(raw)
         p.edit().putString(UP_DAYS_KEY, encodeStringList(days.toList())).commit()
     }

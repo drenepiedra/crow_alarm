@@ -46,3 +46,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# APK de compilación local (compartir por Releases, no en git)
+/crow_alarm_cuervo_vivo.apk
