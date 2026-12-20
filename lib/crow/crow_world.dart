@@ -34,9 +34,16 @@ enum CrowActivity {
 class _Spring {
   double x = 0, v = 0;
   void step(double target, double dt, {double k = 160, double d = 16}) {
-    final a = k * (target - x) - d * v;
-    v += a * dt;
-    x += v * dt;
+    // Pasos fijos pequeños: estable aunque un fotograma tarde 100 ms.
+    const h = 1 / 240;
+    var left = dt;
+    while (left > 1e-6) {
+      final s = left < h ? left : h;
+      final a = k * (target - x) - d * v;
+      v += a * s;
+      x += v * s;
+      left -= s;
+    }
   }
 }
 

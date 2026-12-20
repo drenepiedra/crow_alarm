@@ -781,6 +781,7 @@ class _TiltMissionState extends State<TiltMission>
   static const _holeR = 0.085;
   static const _ballR = 0.045;
   static const _holdSecs = 1.0;
+  static const _aspect = 0.75; // ancho / alto del tablero
 
   @override
   void initState() {
@@ -812,23 +813,28 @@ class _TiltMissionState extends State<TiltMission>
     _vel = (_vel + acc * dt) * math.pow(0.35, dt).toDouble();
     var p = _pos + _vel * dt;
     var vx = _vel.dx, vy = _vel.dy;
-    if (p.dx < _ballR) {
-      p = Offset(_ballR, p.dy);
+    // El tablero mide 0.75 de ancho por 1 de alto; los radios se dibujan
+    // en proporción al ancho, así que en Y ocupan 0.75 de su valor.
+    const rx = _ballR, ry = _ballR * _aspect;
+    if (p.dx < rx) {
+      p = Offset(rx, p.dy);
       vx = -vx * 0.4;
-    } else if (p.dx > 1 - _ballR) {
-      p = Offset(1 - _ballR, p.dy);
+    } else if (p.dx > 1 - rx) {
+      p = Offset(1 - rx, p.dy);
       vx = -vx * 0.4;
     }
-    if (p.dy < _ballR) {
-      p = Offset(p.dx, _ballR);
+    if (p.dy < ry) {
+      p = Offset(p.dx, ry);
       vy = -vy * 0.4;
-    } else if (p.dy > 1 - _ballR) {
-      p = Offset(p.dx, 1 - _ballR);
+    } else if (p.dy > 1 - ry) {
+      p = Offset(p.dx, 1 - ry);
       vy = -vy * 0.4;
     }
     _vel = Offset(vx, vy);
     _pos = p;
-    if ((_pos - _hole).distance < _holeR - _ballR * 0.3) {
+    // Distancia medida en unidades del ancho (como se dibuja).
+    final diff = Offset(_pos.dx - _hole.dx, (_pos.dy - _hole.dy) / _aspect);
+    if (diff.distance < _holeR - _ballR * 0.3) {
       _inside += dt;
       if (_inside >= _holdSecs) {
         HapticFeedback.mediumImpact();
@@ -873,7 +879,7 @@ class _TiltMissionState extends State<TiltMission>
           Expanded(
             child: Center(
               child: AspectRatio(
-                aspectRatio: 0.75,
+                aspectRatio: _aspect,
                 child: Container(
                   decoration: BoxDecoration(
                     color: cs.surfaceContainerHighest,

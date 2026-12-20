@@ -534,6 +534,15 @@ class AppStore extends ChangeNotifier {
   Future<void> remove(CrowAlarm a) async {
     alarms.removeWhere((x) => x.id == a.id);
     await Alarm.stop(a.id);
+    // Cancela también las comprobaciones de patrulla de esta alarma.
+    final pending = patrols.entries
+        .where((e) => e.value['src'] == a.id)
+        .map((e) => e.key)
+        .toList();
+    for (final pid in pending) {
+      patrols.remove(pid);
+      await Alarm.stop(pid);
+    }
     await _save();
   }
 
@@ -591,7 +600,8 @@ class AppStore extends ChangeNotifier {
       final firstToday = !wasUp(now);
       upDays.add(_key(now));
       totalWakes++;
-      wakeLog.add(WakeEntry(now, seconds ?? 0, missionsDone));
+      // -1 = duración desconocida (apagada desde la notificación).
+      wakeLog.add(WakeEntry(now, seconds ?? -1, missionsDone));
       if (wakeLog.length > 400) {
         wakeLog = wakeLog.sublist(wakeLog.length - 400);
       }
@@ -685,7 +695,9 @@ class AppStore extends ChangeNotifier {
   /// Media de segundos hasta apagar la alarma en un día (null si no hay).
   int? secondsOn(DateTime day) {
     final start = DateTime(day.year, day.month, day.day);
-    final list = wakesBetween(start, start.add(const Duration(days: 1)));
+    final list = wakesBetween(start, start.add(const Duration(days: 1)))
+        .where((e) => e.seconds >= 0)
+        .toList();
     if (list.isEmpty) return null;
     return list.map((e) => e.seconds).reduce((a, b) => a + b) ~/ list.length;
   }
@@ -709,13 +721,14 @@ class AppStore extends ChangeNotifier {
       if (wasUp(d)) daysUp++;
     }
     final elapsedDays = now.weekday; // lunes = 1
-    final avg = list.isEmpty
+    final timed = list.where((e) => e.seconds >= 0).toList();
+    final avg = timed.isEmpty
         ? 0
-        : list.map((e) => e.seconds).reduce((a, b) => a + b) ~/ list.length;
+        : timed.map((e) => e.seconds).reduce((a, b) => a + b) ~/ timed.length;
     final missions = list.fold(0, (a, e) => a + e.missions);
     final ratio = daysUp / elapsedDays;
     var score = ratio * 80;
-    if (list.isNotEmpty) {
+    if (timed.isNotEmpty) {
       if (avg < 60) {
         score += 20;
       } else if (avg < 180) {
@@ -928,6 +941,10 @@ class AppStore extends ChangeNotifier {
       for (final a in alarms) {
         await Alarm.stop(a.id);
       }
+      for (final pid in patrols.keys) {
+        await Alarm.stop(pid);
+      }
+      patrols = {};
       alarms = newAlarms;
       use24h = s['use24h'] as bool? ?? use24h;
       dark = s['dark'] as bool? ?? dark;
@@ -960,9 +977,11 @@ class AppStore extends ChangeNotifier {
         };
       }
       final log = p['wakeLog'];
-      if (log is List) {
-        wakeLog = log.map(WakeEntry.fromJson).whereType<WakeEntry>().toList();
-      }
+      // Una copia antigua sin historial deja el historial vacío, para que
+      // cuadre con los días y contadores importados.
+      wakeLog = log is List
+          ? log.map(WakeEntry.fromJson).whereType<WakeEntry>().toList()
+          : [];
       ownedAccessories.add(accessory);
       onboarded = true;
       for (final a in alarms.where((a) => a.enabled)) {

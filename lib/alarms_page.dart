@@ -422,13 +422,19 @@ class _AlarmEditorPageState extends State<AlarmEditorPage> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               for (int i = 1; i <= 7; i++)
-                GestureDetector(
+                Expanded(
+ child: Center(
+ child: ConstrainedBox(
+constraints: const BoxConstraints(maxWidth: 46),
+child: Padding(
+padding: const EdgeInsets.symmetric(horizontal: 2),
+child: AspectRatio(
+aspectRatio: 1,
+child: GestureDetector(
                   onTap: () => setState(
                       () => _days.contains(i) ? _days.remove(i) : _days.add(i)),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 180),
-                    width: 42,
-                    height: 42,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
@@ -443,7 +449,7 @@ class _AlarmEditorPageState extends State<AlarmEditorPage> {
                                 ? const Color(0xFF141414)
                                 : cs.onSurface)),
                   ),
-                ),
+                )))))),
             ],
           ),
           _section('Misiones para apagarla',

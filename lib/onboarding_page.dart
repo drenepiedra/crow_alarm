@@ -89,8 +89,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
     if (_finishing) return;
     _finishing = true;
     final store = widget.store;
-    try {
-      await store.upsert(CrowAlarm(
+    // Al repetir la introducción desde Ajustes no se crea otra alarma.
+    if (!widget.replay) {
+      try {
+        await store.upsert(CrowAlarm(
         id: store.newId(),
         hour: _goalH,
         minute: _goalM,
@@ -98,8 +100,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
         label: 'Despertar',
         missions: [..._missions],
       ));
-    } catch (e) {
-      debugPrint('Onboarding: no se pudo programar la alarma: $e');
+      } catch (e) {
+        debugPrint('Onboarding: no se pudo programar la alarma: $e');
+      }
     }
     await store.finishOnboarding(name: _name.text, obstacleText: _obstacle);
     if (!mounted) return;
@@ -275,13 +278,19 @@ class _OnboardingPageState extends State<OnboardingPage> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             for (int i = 1; i <= 7; i++)
-              GestureDetector(
+              Expanded(
+ child: Center(
+ child: ConstrainedBox(
+constraints: const BoxConstraints(maxWidth: 46),
+child: Padding(
+padding: const EdgeInsets.symmetric(horizontal: 2),
+child: AspectRatio(
+aspectRatio: 1,
+child: GestureDetector(
                 onTap: () => setState(
                     () => _days.contains(i) ? _days.remove(i) : _days.add(i)),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 180),
-                  width: 42,
-                  height: 42,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
@@ -296,11 +305,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
                               ? const Color(0xFF141414)
                               : cs.onSurface)),
                 ),
-              ),
+              )))))),
           ],
         ),
         const SizedBox(height: 10),
-        Text(_days.isEmpty ? 'Una sola vez (mañana)' : '',
+        Text(_days.isEmpty ? 'Una sola vez' : '',
             style: TextStyle(color: cs.onSurface.withValues(alpha: 0.6))),
       ],
     );
@@ -368,6 +377,17 @@ class _OnboardingPageState extends State<OnboardingPage> {
     });
   }
 
+  /// Activación accesible (lector de pantalla): cumple la promesa al momento.
+  void _promiseNow() {
+    if (_promised) return;
+    _holdTimer?.cancel();
+    setState(() {
+      _hold = 1;
+      _promised = true;
+    });
+    _crowKey.currentState?.celebrate();
+  }
+
   void _holdEnd() {
     _holdTimer?.cancel();
     if (!_promised) setState(() => _hold = 0);
@@ -381,7 +401,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
         _title('Hazme una promesa',
             sub: 'Mantén pulsada la pluma: prometo levantarme cuando suene.'),
         Center(
-          child: Listener(
+          child: Semantics(
+            button: true,
+            label: 'Prometo levantarme cuando suene',
+            onTap: _promiseNow,
+            child: Listener(
             onPointerDown: (_) => _holdStart(),
             onPointerUp: (_) => _holdEnd(),
             onPointerCancel: (_) => _holdEnd(),
@@ -411,6 +435,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
               ),
             ),
           ),
+          ),
         ),
         const SizedBox(height: 12),
         Center(
@@ -432,7 +457,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _title('Tu plan de mañana',
+        _title(widget.replay ? 'Así funciona tu plan' : 'Tu primera alarma',
             sub: 'Activa los permisos para que pueda despertarte siempre.'),
         CrowCard(
           child: Column(
