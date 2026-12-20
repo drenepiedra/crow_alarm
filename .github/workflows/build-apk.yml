@@ -31,6 +31,11 @@ jobs:
       - name: Tests (solo informativo)
         run: flutter test || true
 
+      - name: Usar repositorios oficiales en CI (los mirrors locales fallan desde GitHub)
+        run: |
+          sed -i 's#https://storage.flutter-io.cn/download.flutter.io#https://storage.googleapis.com/download.flutter.io#' android/build.gradle.kts
+          sed -i '/maven.aliyun.com/d' android/build.gradle.kts android/settings.gradle.kts
+
       - name: Compilar APK
         run: flutter build apk --release --android-skip-build-dependency-validation
 
