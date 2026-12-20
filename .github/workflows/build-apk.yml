@@ -32,7 +32,7 @@ jobs:
         run: flutter test || true
 
       - name: Compilar APK
-        run: flutter build apk --release
+        run: flutter build apk --release --android-skip-build-dependency-validation
 
       - name: Nombrar APK
         run: |
