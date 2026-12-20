@@ -192,7 +192,7 @@ class _ReportCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final avg = report.avgSeconds;
-    final avgText = report.wakes == 0
+    final avgText = avg == null
         ? '–'
         : (avg < 60 ? '$avg s' : '${avg ~/ 60} min ${avg % 60} s');
     return CrowCard(

@@ -175,7 +175,8 @@ class WeeklyReport {
   final int wakes;
   final int daysUp;
   final int missions;
-  final int avgSeconds;
+  /// Media de segundos en apagar; null si no hay ninguna duración medida.
+  final int? avgSeconds;
   final String grade;
   final String comment;
   const WeeklyReport(this.wakes, this.daysUp, this.missions, this.avgSeconds,
@@ -756,7 +757,8 @@ class AppStore extends ChangeNotifier {
       grade = 'E';
       comment = 'Semana dura. Mañana te despierto con más fuerza.';
     }
-    return WeeklyReport(list.length, daysUp, missions, avg, grade, comment);
+    return WeeklyReport(list.length, daysUp, missions,
+        timed.isEmpty ? null : avg, grade, comment);
   }
 
   /// Parada forzada desde la notificación (sin misión).

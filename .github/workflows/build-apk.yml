@@ -36,6 +36,25 @@ jobs:
           sed -i 's#https://storage.flutter-io.cn/download.flutter.io#https://storage.googleapis.com/download.flutter.io#' android/build.gradle.kts
           sed -i '/maven.aliyun.com/d' android/build.gradle.kts android/settings.gradle.kts
 
+      - name: Clave de firma fija (si están los secretos)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "Sin secretos de firma: se usa la clave de depuración del runner."
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/release.jks
+          {
+            echo "storeFile=release.jks"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+          } > android/key.properties
+
       - name: Compilar APK
         run: flutter build apk --release --android-skip-build-dependency-validation
 
