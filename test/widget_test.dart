@@ -29,4 +29,51 @@ void main() {
     expect(alarm.nextTime().isAfter(alarm.skipUntil!), isTrue);
     expect(alarm.nextTime().difference(next).inDays, greaterThan(0));
   });
+
+  test('misiones: compatibilidad con el formato antiguo', () {
+    final old = CrowAlarm.fromJson({
+      'id': 5,
+      'hour': 6,
+      'minute': 30,
+      'days': [1, 2],
+      'enabled': true,
+      'mission': 'shake',
+    });
+    expect(old.missions, ['shake']);
+    expect(old.loud, isFalse);
+    expect(old.patrol, 0);
+
+    final none = CrowAlarm.fromJson({
+      'id': 6,
+      'hour': 6,
+      'minute': 30,
+      'days': [],
+      'enabled': true,
+      'mission': 'none',
+    });
+    expect(none.missions, isEmpty);
+    expect(none.mission, 'none');
+  });
+
+  test('misiones: máximo 3 y sin valores desconocidos', () {
+    final a = CrowAlarm(
+      id: 7,
+      hour: 7,
+      minute: 0,
+      missions: ['math', 'xyz', 'tilt', 'colors', 'memory'],
+      loud: true,
+      patrol: 2,
+    );
+    expect(a.missions, ['math', 'tilt', 'colors']);
+    final back = CrowAlarm.fromJson(a.toJson());
+    expect(back.missions, a.missions);
+    expect(back.loud, isTrue);
+    expect(back.patrol, 2);
+  });
+
+  test('fmtDuration', () {
+    expect(fmtDuration(20), '20 min');
+    expect(fmtDuration(480), '8 h');
+    expect(fmtDuration(450), '7 h 30 min');
+  });
 }

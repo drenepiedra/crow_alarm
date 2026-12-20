@@ -6,6 +6,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'widgets_bridge.dart';
 
 const int kTestAlarmId = 999999;
+
+/// Ids reservados para las comprobaciones de la "patrulla del cuervo".
+const int kPatrolBase = 990000;
+const int kMaxMissions = 3;
 const String kDefaultSound = 'assets/crow.wav';
 
 const Map<String, String> soundNames = {
@@ -29,9 +33,19 @@ class CrowAlarm {
   Set<int> days; // 1 = lunes ... 7 = domingo. Vacío = una sola vez
   bool enabled;
   String label;
-  String mission; // none | math | shake | phrase | memory | steps | photo
+  /// Misiones encadenadas para apagarla (máximo [kMaxMissions]).
+  /// Vacía = sin misión. Valores: math | shake | phrase | memory | steps |
+  /// photo | tilt | colors
+  List<String> missions;
   String? sound; // null = usar el sonido por defecto
   DateTime? skipUntil; // salta la próxima ocurrencia hasta esta fecha
+
+  /// Modo extra fuerte: pone el volumen al máximo al sonar.
+  bool loud;
+
+  /// Patrulla del cuervo: comprobaciones extra (0, 1 o 2) cada 10 minutos
+  /// después de apagarla, para asegurarse de que no vuelves a la cama.
+  int patrol;
 
   CrowAlarm({
     required this.id,
@@ -40,10 +54,24 @@ class CrowAlarm {
     Set<int>? days,
     this.enabled = true,
     this.label = '',
-    this.mission = 'none',
+    List<String>? missions,
+    String? mission,
     this.sound,
     this.skipUntil,
-  }) : days = days ?? {};
+    this.loud = false,
+    this.patrol = 0,
+  })  : days = days ?? {},
+        missions = _cleanMissions(
+            missions ?? (mission == null ? const [] : [mission]));
+
+  static List<String> _cleanMissions(List<String> raw) => raw
+      .where((m) => m != 'none' && missionNames.containsKey(m))
+      .take(kMaxMissions)
+      .toList();
+
+  /// Primera misión (compatibilidad con versiones anteriores).
+  String get mission => missions.isEmpty ? 'none' : missions.first;
+  set mission(String m) => missions = _cleanMissions([m]);
 
   DateTime _nextRaw(DateTime from) {
     for (int i = 0; i < 8; i++) {
@@ -75,8 +103,11 @@ class CrowAlarm {
         'enabled': enabled,
         'label': label,
         'mission': mission,
+        'missions': missions,
         'sound': sound,
         'skipUntil': skipUntil?.millisecondsSinceEpoch,
+        'loud': loud,
+        'patrol': patrol,
       };
 
   factory CrowAlarm.fromJson(Map<String, dynamic> j) => CrowAlarm(
@@ -86,12 +117,18 @@ class CrowAlarm {
         days: (j['days'] as List).cast<int>().toSet(),
         enabled: j['enabled'],
         label: j['label'] ?? '',
-        mission: j['mission'] ?? 'none',
+        missions: j['missions'] is List
+            ? (j['missions'] as List).map((e) => e.toString()).toList()
+            : [(j['mission'] ?? 'none').toString()],
         sound: j['sound'] as String?,
         skipUntil: j['skipUntil'] == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(j['skipUntil'] as int),
+        loud: j['loud'] as bool? ?? false,
+        patrol: (j['patrol'] as int? ?? 0).clamp(0, 2).toInt(),
       );
+
+  CrowAlarm copy() => CrowAlarm.fromJson(toJson());
 }
 
 class Achievement {
@@ -100,6 +137,49 @@ class Achievement {
   final IconData icon;
   final bool unlocked;
   const Achievement(this.title, this.description, this.icon, this.unlocked);
+}
+
+/// Un despertar registrado (para estadísticas e informe semanal).
+class WakeEntry {
+  final DateTime at;
+
+  /// Segundos que sonó la alarma hasta que la apagaste.
+  final int seconds;
+  final int missions;
+  const WakeEntry(this.at, this.seconds, this.missions);
+
+  Map<String, dynamic> toJson() =>
+      {'at': at.millisecondsSinceEpoch, 's': seconds, 'm': missions};
+
+  static WakeEntry? fromJson(dynamic j) {
+    try {
+      final m = j as Map<String, dynamic>;
+      return WakeEntry(DateTime.fromMillisecondsSinceEpoch(m['at'] as int),
+          m['s'] as int? ?? 0, m['m'] as int? ?? 0);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// Resultado de apagar una alarma (para la pantalla de celebración).
+class WakeResult {
+  final int shinies;
+  final int streak;
+  final bool streakBonus;
+  const WakeResult(this.shinies, this.streak, this.streakBonus);
+}
+
+/// Informe semanal del cuervo.
+class WeeklyReport {
+  final int wakes;
+  final int daysUp;
+  final int missions;
+  final int avgSeconds;
+  final String grade;
+  final String comment;
+  const WeeklyReport(this.wakes, this.daysUp, this.missions, this.avgSeconds,
+      this.grade, this.comment);
 }
 
 class AppStore extends ChangeNotifier {
@@ -123,6 +203,16 @@ class AppStore extends ChangeNotifier {
   String defaultSound = kDefaultSound;
   Map<String, String> customSounds = {};
   Set<String> upDays = {};
+
+  // ---- Nuevo: onboarding, nido y estadísticas
+  bool onboarded = false;
+  int shinies = 0;
+  Set<String> ownedAccessories = {'none', 'bowtie', 'cap'};
+  List<WakeEntry> wakeLog = [];
+  String obstacle = '';
+
+  /// alarmId de la patrulla -> {src: id original, left: comprobaciones}
+  Map<int, Map<String, int>> patrols = {};
   bool _maintenanceDirty = false;
   bool _ready = false;
   late SharedPreferences _p;
@@ -156,6 +246,35 @@ class AppStore extends ChangeNotifier {
     bestStreak = _p.getInt('bestStreak') ?? 0;
     crowName = _p.getString('crowName') ?? 'Cuervo';
     accessory = _p.getString('accessory') ?? 'none';
+    shinies = _p.getInt('shinies') ?? 0;
+    obstacle = _p.getString('obstacle') ?? '';
+    final owned = _p.getStringList('ownedAccessories');
+    if (owned != null) ownedAccessories = {...ownedAccessories, ...owned};
+    // Quien ya tenía un accesorio puesto lo conserva.
+    ownedAccessories.add(accessory);
+    try {
+      final rawLog = _p.getString('wakeLog');
+      if (rawLog != null) {
+        wakeLog = (jsonDecode(rawLog) as List)
+            .map(WakeEntry.fromJson)
+            .whereType<WakeEntry>()
+            .toList();
+      }
+    } catch (_) {
+      wakeLog = [];
+    }
+    try {
+      final rawPatrols = _p.getString('patrols');
+      if (rawPatrols != null) {
+        patrols = (jsonDecode(rawPatrols) as Map<String, dynamic>).map(
+            (k, v) => MapEntry(
+                int.parse(k),
+                (v as Map<String, dynamic>)
+                    .map((k2, v2) => MapEntry(k2, v2 as int))));
+      }
+    } catch (_) {
+      patrols = {};
+    }
     final rawCustom = _p.getString('customSounds');
     if (rawCustom != null) {
       try {
@@ -181,6 +300,9 @@ class AppStore extends ChangeNotifier {
         alarms = [];
       }
     }
+    // Quien ya usaba la app (tiene alarmas o despertares) no ve el onboarding.
+    onboarded = _p.getBool('onboarded') ??
+        (alarms.isNotEmpty || totalWakes > 0);
     _resetFreezesIfNeeded();
     _applyFreezeIfNeeded();
     if (streak > bestStreak) {
@@ -213,6 +335,16 @@ class AppStore extends ChangeNotifier {
     await _p.setString('customSounds', jsonEncode(customSounds));
     await _p.setString('sound', defaultSound);
     await _p.setStringList('upDays', upDays.toList());
+    await _p.setBool('onboarded', onboarded);
+    await _p.setInt('shinies', shinies);
+    await _p.setString('obstacle', obstacle);
+    await _p.setStringList('ownedAccessories', ownedAccessories.toList());
+    await _p.setString(
+        'wakeLog', jsonEncode(wakeLog.map((e) => e.toJson()).toList()));
+    await _p.setString(
+        'patrols',
+        jsonEncode(
+            patrols.map((k, v) => MapEntry(k.toString(), v))));
     notifyListeners();
     await pushWidgets();
   }
@@ -341,6 +473,7 @@ class AppStore extends ChangeNotifier {
         loopAudio: true,
         vibrate: vibrate,
         fadeDuration: fadeSeconds.toDouble(),
+        volume: a.loud ? 1.0 : null,
         notificationTitle: a.label.isEmpty ? 'Despertador' : a.label,
         notificationBody: 'El cuervo te despierta 🐦‍⬛',
         enableNotificationOnKill: true,
@@ -427,19 +560,52 @@ class AppStore extends ChangeNotifier {
     return id;
   }
 
+  bool isPatrol(int id) => id >= kPatrolBase && id < kTestAlarmId;
+
   /// Se llama cuando el usuario detiene una alarma que estaba sonando.
-  Future<void> onStopped(int id) async {
+  /// [seconds]: cuánto tiempo sonó; [missionsDone]: misiones superadas.
+  Future<WakeResult?> onStopped(int id,
+      {int? seconds, int missionsDone = 0}) async {
     await Alarm.stop(id);
+
+    // Comprobación de la patrulla: si quedan más, programa la siguiente.
+    if (isPatrol(id)) {
+      final p = patrols.remove(id);
+      final left = (p?['left'] ?? 0) - 1;
+      if (p != null && left > 0) {
+        await _schedulePatrol(p['src'] ?? 0, left);
+      }
+      await _save();
+      return null;
+    }
+
     final i = alarms.indexWhere((x) => x.id == id);
     if (i < 0) {
       await _save();
-      return;
+      return null;
     }
-    if (id != kTestAlarmId) {
-      upDays.add(_key(DateTime.now()));
-      totalWakes++;
-    }
+    WakeResult? result;
     final a = alarms[i];
+    if (id != kTestAlarmId) {
+      final now = DateTime.now();
+      final firstToday = !wasUp(now);
+      upDays.add(_key(now));
+      totalWakes++;
+      wakeLog.add(WakeEntry(now, seconds ?? 0, missionsDone));
+      if (wakeLog.length > 400) {
+        wakeLog = wakeLog.sublist(wakeLog.length - 400);
+      }
+      // Brillos: 1 por despertar, +1 por misión, +1 si fue rápido (< 1 min)
+      // y +5 cada 7 días de racha.
+      var earned = 1 + missionsDone;
+      if ((seconds ?? 999) < 60) earned++;
+      final s = streak;
+      final bonus = firstToday && s > 0 && s % 7 == 0;
+      if (bonus) earned += 5;
+      shinies += earned;
+      result = WakeResult(earned, s, bonus);
+      if (a.patrol > 0) await _schedulePatrol(a.id, a.patrol);
+    }
     a.skipUntil = null;
     if (a.days.isEmpty) {
       a.enabled = false;
@@ -448,6 +614,136 @@ class AppStore extends ChangeNotifier {
     }
     if (streak > bestStreak) bestStreak = streak;
     await _save();
+    return result;
+  }
+
+  Future<void> _schedulePatrol(int srcId, int left) async {
+    var pid = kPatrolBase;
+    while (patrols.containsKey(pid) && pid < kTestAlarmId - 1) {
+      pid++;
+    }
+    patrols[pid] = {'src': srcId, 'left': left};
+    final src = alarms.where((x) => x.id == srcId).firstOrNull;
+    await Alarm.set(
+      alarmSettings: AlarmSettings(
+        id: pid,
+        dateTime: _freeSecond(
+            DateTime.now().add(const Duration(minutes: 10)), pid),
+        assetAudioPath: 'assets/chime.wav',
+        loopAudio: true,
+        vibrate: vibrate,
+        fadeDuration: 3,
+        volume: src?.loud == true ? 1.0 : null,
+        notificationTitle: 'Patrulla del cuervo',
+        notificationBody: '¿Sigues despierto? Toca para demostrarlo 🐦‍⬛',
+        enableNotificationOnKill: true,
+        androidFullScreenIntent: true,
+      ),
+    );
+  }
+
+  /// Crea una alarma de una sola vez para dormir [minutes] minutos.
+  Future<CrowAlarm> sleepFor(int minutes, {List<String>? missions}) async {
+    final at = DateTime.now().add(Duration(minutes: minutes));
+    final a = CrowAlarm(
+      id: newId(),
+      hour: at.hour,
+      minute: at.minute,
+      label: 'Dormir ${fmtDuration(minutes)}',
+      missions: missions ?? ['math'],
+    );
+    await upsert(a);
+    return a;
+  }
+
+  // ---- Onboarding y nido
+  Future<void> finishOnboarding({String? name, String? obstacleText}) async {
+    onboarded = true;
+    if (name != null && name.trim().isNotEmpty) crowName = name.trim();
+    if (obstacleText != null) obstacle = obstacleText;
+    await _save();
+  }
+
+  /// Compra (si hace falta) y se pone un accesorio. Devuelve false si no
+  /// hay brillos suficientes.
+  Future<bool> buyOrEquip(String id, int price) async {
+    if (!ownedAccessories.contains(id)) {
+      if (shinies < price) return false;
+      shinies -= price;
+      ownedAccessories.add(id);
+    }
+    accessory = id;
+    await _save();
+    return true;
+  }
+
+  // ---- Estadísticas
+  List<WakeEntry> wakesBetween(DateTime from, DateTime to) => wakeLog
+      .where((e) => !e.at.isBefore(from) && e.at.isBefore(to))
+      .toList();
+
+  /// Media de segundos hasta apagar la alarma en un día (null si no hay).
+  int? secondsOn(DateTime day) {
+    final start = DateTime(day.year, day.month, day.day);
+    final list = wakesBetween(start, start.add(const Duration(days: 1)));
+    if (list.isEmpty) return null;
+    return list.map((e) => e.seconds).reduce((a, b) => a + b) ~/ list.length;
+  }
+
+  int missionsOn(DateTime day) {
+    final start = DateTime(day.year, day.month, day.day);
+    return wakesBetween(start, start.add(const Duration(days: 1)))
+        .fold(0, (a, e) => a + e.missions);
+  }
+
+  int get totalMissions => wakeLog.fold(0, (a, e) => a + e.missions);
+
+  WeeklyReport weeklyReport() {
+    final now = DateTime.now();
+    final monday = DateTime(now.year, now.month, now.day - (now.weekday - 1));
+    final list = wakesBetween(monday, monday.add(const Duration(days: 7)));
+    var daysUp = 0;
+    for (var i = 0; i < 7; i++) {
+      final d = DateTime(monday.year, monday.month, monday.day + i);
+      if (d.isAfter(now)) break;
+      if (wasUp(d)) daysUp++;
+    }
+    final elapsedDays = now.weekday; // lunes = 1
+    final avg = list.isEmpty
+        ? 0
+        : list.map((e) => e.seconds).reduce((a, b) => a + b) ~/ list.length;
+    final missions = list.fold(0, (a, e) => a + e.missions);
+    final ratio = daysUp / elapsedDays;
+    var score = ratio * 80;
+    if (list.isNotEmpty) {
+      if (avg < 60) {
+        score += 20;
+      } else if (avg < 180) {
+        score += 10;
+      }
+    }
+    final String grade;
+    final String comment;
+    if (list.isEmpty) {
+      grade = '–';
+      comment = 'Aún no hay despertares esta semana. ¡Mañana empezamos!';
+    } else if (score >= 90) {
+      grade = 'A';
+      comment = 'Madrugador de élite. Estoy orgulloso de ti.';
+    } else if (score >= 70) {
+      grade = 'B';
+      comment = 'Muy bien. Un par de mañanas más y eres leyenda.';
+    } else if (score >= 50) {
+      grade = 'C';
+      comment = 'Vamos bien, pero la almohada aún gana algunos días.';
+    } else if (score >= 30) {
+      grade = 'D';
+      comment = 'Hay que espabilar. Prueba a encadenar más misiones.';
+    } else {
+      grade = 'E';
+      comment = 'Semana dura. Mañana te despierto con más fuerza.';
+    }
+    return WeeklyReport(list.length, daysUp, missions, avg, grade, comment);
   }
 
   /// Parada forzada desde la notificación (sin misión).
@@ -610,6 +906,9 @@ class AppStore extends ChangeNotifier {
           'customSounds': customSounds,
         },
         'progress': {
+          'shinies': shinies,
+          'ownedAccessories': ownedAccessories.toList(),
+          'wakeLog': wakeLog.map((e) => e.toJson()).toList(),
           'upDays': upDays.toList(),
           'totalWakes': totalWakes,
           'bestStreak': bestStreak,
@@ -652,6 +951,20 @@ class AppStore extends ChangeNotifier {
       bestStreak = p['bestStreak'] as int? ?? bestStreak;
       freezes = p['freezes'] as int? ?? freezes;
       freezesWeek = p['freezesWeek'] as String? ?? freezesWeek;
+      shinies = p['shinies'] as int? ?? shinies;
+      final owned = p['ownedAccessories'];
+      if (owned is List) {
+        ownedAccessories = {
+          ...ownedAccessories,
+          ...owned.map((e) => e.toString())
+        };
+      }
+      final log = p['wakeLog'];
+      if (log is List) {
+        wakeLog = log.map(WakeEntry.fromJson).whereType<WakeEntry>().toList();
+      }
+      ownedAccessories.add(accessory);
+      onboarded = true;
       for (final a in alarms.where((a) => a.enabled)) {
         await _schedule(a);
       }
@@ -671,6 +984,14 @@ String fmtTime(int h, int m, bool use24h) {
   return '$hh:$mm ${h < 12 ? 'AM' : 'PM'}';
 }
 
+String fmtDuration(int minutes) {
+  final h = minutes ~/ 60;
+  final m = minutes % 60;
+  if (h == 0) return '$m min';
+  if (m == 0) return '$h h';
+  return '$h h $m min';
+}
+
 const missionNames = {
   'none': 'Sin misión',
   'math': 'Mates',
@@ -679,15 +1000,31 @@ const missionNames = {
   'memory': 'Memoria',
   'steps': 'Pasos',
   'photo': 'Foto',
+  'tilt': 'Inclinar',
+  'colors': 'Colores',
 };
 
-const accessoryNames = {
-  'none': 'Ninguno',
-  'hat': 'Sombrero',
-  'glasses': 'Gafas',
-  'scarf': 'Bufanda',
-  'crown': 'Corona',
-  'bowtie': 'Corbata',
+const missionDescriptions = {
+  'math': 'Resuelve operaciones',
+  'shake': 'Sacude el móvil',
+  'phrase': 'Escribe una frase',
+  'memory': 'Repite la secuencia',
+  'steps': 'Camina con el móvil',
+  'photo': 'Hazte una foto',
+  'tilt': 'Lleva la bola a la meta',
+  'colors': 'Toca el color correcto',
+};
+
+const missionIcons = {
+  'none': Icons.alarm_off_outlined,
+  'math': Icons.calculate_outlined,
+  'shake': Icons.vibration,
+  'phrase': Icons.keyboard_outlined,
+  'memory': Icons.grid_view_rounded,
+  'steps': Icons.directions_walk,
+  'photo': Icons.photo_camera_outlined,
+  'tilt': Icons.screen_rotation,
+  'colors': Icons.palette_outlined,
 };
 
 const vibrationNames = {

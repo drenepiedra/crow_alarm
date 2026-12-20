@@ -1,7 +1,7 @@
 name: crow_alarm
 description: Despertador minimalista con un cuervo como mascota.
 publish_to: 'none'
-version: 1.0.2+3
+version: 1.1.0+4
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -27,4 +27,23 @@ flutter:
     - assets/crow.wav
     - assets/chime.wav
     - assets/crow/
+    - assets/crow/acc/
     - assets/world/
+
+  fonts:
+    - family: Nunito
+      fonts:
+        - asset: assets/fonts/Nunito-400.ttf
+        - asset: assets/fonts/Nunito-600.ttf
+          weight: 600
+        - asset: assets/fonts/Nunito-700.ttf
+          weight: 700
+        - asset: assets/fonts/Nunito-800.ttf
+          weight: 800
+        - asset: assets/fonts/Nunito-900.ttf
+          weight: 900
+    - family: Caveat
+      fonts:
+        - asset: assets/fonts/Caveat-500.ttf
+        - asset: assets/fonts/Caveat-700.ttf
+          weight: 700

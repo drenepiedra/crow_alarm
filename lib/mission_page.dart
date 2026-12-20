@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'crow/crow_world.dart';
 import 'native_extras.dart';
+import 'theme.dart';
 
 /// Devuelve true (Navigator.pop) cuando la misión se completa.
 class MissionPage extends StatelessWidget {
@@ -11,12 +14,18 @@ class MissionPage extends StatelessWidget {
   final int difficulty;
   final String accessory;
   final String crowName;
+
+  /// Posición de esta misión dentro de la cadena (1..total).
+  final int step;
+  final int total;
   const MissionPage({
     super.key,
     required this.mission,
     this.difficulty = 0,
     this.accessory = 'none',
     this.crowName = 'Cuervo',
+    this.step = 1,
+    this.total = 1,
   });
 
   @override
@@ -40,12 +49,51 @@ class MissionPage extends StatelessWidget {
       case 'photo':
         body = PhotoMission(onDone: done);
         break;
+      case 'tilt':
+        body = TiltMission(onDone: done, difficulty: difficulty);
+        break;
+      case 'colors':
+        body = ColorsMission(onDone: done, difficulty: difficulty);
+        break;
       default:
         body = MathMission(onDone: done, difficulty: difficulty);
     }
+    final cs = Theme.of(context).colorScheme;
     return PopScope(
       canPop: false,
-      child: Scaffold(body: SafeArea(child: body)),
+      child: Scaffold(
+        body: SafeArea(
+          child: Column(
+            children: [
+              if (total > 1)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                  child: Row(
+                    children: [
+                      Text('Misión $step de $total',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w900, fontSize: 14)),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: LinearProgressIndicator(
+                            value: (step - 1) / total,
+                            minHeight: 8,
+                            color: kAccent,
+                            backgroundColor:
+                                cs.onSurface.withValues(alpha: 0.1),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              Expanded(child: body),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -406,10 +454,10 @@ class _MemoryMissionState extends State<MemoryMission> {
     Icons.bolt_rounded,
   ];
   static const _colors = [
-    Color(0xFF141414),
-    Color(0xFF5C5C5C),
-    Color(0xFF8A8A8A),
-    Color(0xFFC7A34B),
+    Color(0xFFFF8FB1),
+    Color(0xFF4C8DFF),
+    Color(0xFF3DBE7A),
+    Color(0xFFFFB020),
   ];
   final _r = math.Random();
   late final int _length = (3 + widget.difficulty ~/ 7).clamp(3, 7).toInt();
@@ -528,7 +576,12 @@ class _MemoryMissionState extends State<MemoryMission> {
                     onPressed: _showing ? null : () => _tap(i),
                     style: FilledButton.styleFrom(
                       backgroundColor: _colors[i],
-                      foregroundColor: Colors.white,
+                      // Mientras se muestra la secuencia, se ilumina el botón.
+                      disabledBackgroundColor: _revealIndex >= 0 &&
+                              _sequence[_revealIndex] == i
+                          ? _colors[i]
+                          : _colors[i].withValues(alpha: 0.3),
+                      foregroundColor: const Color(0xFF141414),
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(20)),
                     ),
@@ -698,3 +751,310 @@ class _PhotoMissionState extends State<PhotoMission> {
 
 
 
+
+// ---------------------------------------------------------- Inclinar
+/// Inclina el móvil para llevar la bola hasta el hoyo y mantenerla dentro.
+class TiltMission extends StatefulWidget {
+  final VoidCallback onDone;
+  final int difficulty;
+  const TiltMission({super.key, required this.onDone, this.difficulty = 0});
+
+  @override
+  State<TiltMission> createState() => _TiltMissionState();
+}
+
+class _TiltMissionState extends State<TiltMission>
+    with SingleTickerProviderStateMixin {
+  late final int _rounds = (2 + widget.difficulty ~/ 10).clamp(2, 4).toInt();
+  final _r = math.Random();
+  late final Ticker _ticker;
+  StreamSubscription? _sub;
+  double _ax = 0, _ay = 0; // aceleración del sensor
+  Offset _pos = const Offset(0.5, 0.5); // 0..1
+  Offset _vel = Offset.zero;
+  Offset _hole = const Offset(0.5, 0.2);
+  double _inside = 0; // segundos dentro del hoyo
+  int _done = 0;
+  Duration _last = Duration.zero;
+  bool _finished = false;
+
+  static const _holeR = 0.085;
+  static const _ballR = 0.045;
+  static const _holdSecs = 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _newHole();
+    _sub = accelerometerEventStream().listen((e) {
+      _ax = e.x;
+      _ay = e.y;
+    });
+    _ticker = createTicker(_tick)..start();
+  }
+
+  void _newHole() {
+    Offset h;
+    do {
+      h = Offset(0.15 + _r.nextDouble() * 0.7, 0.15 + _r.nextDouble() * 0.7);
+    } while ((h - _pos).distance < 0.35);
+    _hole = h;
+    _inside = 0;
+  }
+
+  void _tick(Duration elapsed) {
+    var dt = (elapsed - _last).inMicroseconds / 1e6;
+    _last = elapsed;
+    if (dt <= 0 || _finished) return;
+    if (dt > 0.05) dt = 0.05;
+    // Inclinar a la derecha da x negativa en Android.
+    final acc = Offset(-_ax, _ay) * 0.22;
+    _vel = (_vel + acc * dt) * math.pow(0.35, dt).toDouble();
+    var p = _pos + _vel * dt;
+    var vx = _vel.dx, vy = _vel.dy;
+    if (p.dx < _ballR) {
+      p = Offset(_ballR, p.dy);
+      vx = -vx * 0.4;
+    } else if (p.dx > 1 - _ballR) {
+      p = Offset(1 - _ballR, p.dy);
+      vx = -vx * 0.4;
+    }
+    if (p.dy < _ballR) {
+      p = Offset(p.dx, _ballR);
+      vy = -vy * 0.4;
+    } else if (p.dy > 1 - _ballR) {
+      p = Offset(p.dx, 1 - _ballR);
+      vy = -vy * 0.4;
+    }
+    _vel = Offset(vx, vy);
+    _pos = p;
+    if ((_pos - _hole).distance < _holeR - _ballR * 0.3) {
+      _inside += dt;
+      if (_inside >= _holdSecs) {
+        HapticFeedback.mediumImpact();
+        _done++;
+        if (_done >= _rounds) {
+          _finished = true;
+          _sub?.cancel();
+          widget.onDone();
+          return;
+        }
+        _newHole();
+      }
+    } else {
+      _inside = math.max(0.0, _inside - dt * 2);
+    }
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        children: [
+          const SizedBox(height: 8),
+          Text('Misión: lleva la bola al hoyo  ${_done + 1}/$_rounds',
+              style: TextStyle(
+                  color: cs.onSurface.withValues(alpha: 0.6), fontSize: 16)),
+          const SizedBox(height: 6),
+          const Text('Inclina el móvil y mantenla dentro 1 segundo',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 16),
+          Expanded(
+            child: Center(
+              child: AspectRatio(
+                aspectRatio: 0.75,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(28),
+                    border: Border.all(
+                        color: cs.onSurface.withValues(alpha: 0.15), width: 2),
+                  ),
+                  child: LayoutBuilder(builder: (context, box) {
+                    final w = box.maxWidth, h = box.maxHeight;
+                    final unit = math.min(w, h);
+                    final holeR = _holeR * unit;
+                    final ballR = _ballR * unit;
+                    final progress = (_inside / _holdSecs).clamp(0.0, 1.0);
+                    return Stack(children: [
+                      Positioned(
+                        left: _hole.dx * w - holeR,
+                        top: _hole.dy * h - holeR,
+                        width: holeR * 2,
+                        height: holeR * 2,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: cs.onSurface.withValues(alpha: 0.85),
+                              ),
+                            ),
+                            CircularProgressIndicator(
+                              value: progress,
+                              strokeWidth: 5,
+                              color: kAccent,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Positioned(
+                        left: _pos.dx * w - ballR,
+                        top: _pos.dy * h - ballR,
+                        width: ballR * 2,
+                        height: ballR * 2,
+                        child: const DecoratedBox(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: kAccent,
+                            boxShadow: [
+                              BoxShadow(
+                                  blurRadius: 6,
+                                  offset: Offset(0, 3),
+                                  color: Color(0x55000000)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ]);
+                  }),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ----------------------------------------------------------- Colores
+/// Toca el color con el que está PINTADA la palabra (no lo que dice).
+class ColorsMission extends StatefulWidget {
+  final VoidCallback onDone;
+  final int difficulty;
+  const ColorsMission({super.key, required this.onDone, this.difficulty = 0});
+
+  @override
+  State<ColorsMission> createState() => _ColorsMissionState();
+}
+
+class _ColorsMissionState extends State<ColorsMission> {
+  static const _names = ['ROJO', 'AZUL', 'VERDE', 'AMARILLO'];
+  static const _colors = [kRed, kBlue, kGreen, kAccent];
+  late final int _target = (5 + widget.difficulty ~/ 5).clamp(5, 10).toInt();
+  final _r = math.Random();
+  int _ok = 0;
+  int _word = 0, _ink = 1;
+  bool _wrong = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _next();
+  }
+
+  void _next() {
+    _word = _r.nextInt(4);
+    do {
+      _ink = _r.nextInt(4);
+    } while (_ink == _word);
+  }
+
+  void _tap(int i) {
+    setState(() {
+      if (i == _ink) {
+        _ok++;
+        _wrong = false;
+        HapticFeedback.selectionClick();
+        if (_ok >= _target) {
+          widget.onDone();
+          return;
+        }
+      } else {
+        _wrong = true;
+        _ok = math.max(0, _ok - 1);
+        HapticFeedback.heavyImpact();
+      }
+      _next();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        children: [
+          const SizedBox(height: 8),
+          Text('Misión: colores  $_ok/$_target',
+              style: TextStyle(
+                  color: cs.onSurface.withValues(alpha: 0.6), fontSize: 16)),
+          const SizedBox(height: 6),
+          const Text('Toca el color en que está pintada la palabra',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          const Spacer(),
+          FittedBox(
+            child: Text(_names[_word],
+                style: TextStyle(
+                    fontSize: 72,
+                    fontWeight: FontWeight.w900,
+                    color: _colors[_ink])),
+          ),
+          SizedBox(
+            height: 30,
+            child: _wrong
+                ? Text('¡Ese no! Fíjate en el color, no en la palabra.',
+                    style:
+                        TextStyle(color: cs.onSurface.withValues(alpha: 0.6)))
+                : null,
+          ),
+          const Spacer(),
+          GridView.count(
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 14,
+            crossAxisSpacing: 14,
+            childAspectRatio: 1.6,
+            children: [
+              for (var i = 0; i < 4; i++)
+                Material(
+                  color: _colors[i],
+                  borderRadius: BorderRadius.circular(22),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(22),
+                    onTap: () => _tap(i),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: _ok / _target,
+              minHeight: 12,
+              color: kAccent,
+              backgroundColor: cs.onSurface.withValues(alpha: 0.1),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
