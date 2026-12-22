@@ -40,6 +40,10 @@ class CrowAlarm {
   String? sound; // null = usar el sonido por defecto
   DateTime? skipUntil; // salta la próxima ocurrencia hasta esta fecha
 
+  /// Fecha concreta (solo día) para una alarma de una sola vez. Solo se usa
+  /// si [days] está vacío. null = la próxima vez que llegue esa hora.
+  DateTime? date;
+
   /// Modo extra fuerte: pone el volumen al máximo al sonar.
   bool loud;
 
@@ -58,9 +62,11 @@ class CrowAlarm {
     String? mission,
     this.sound,
     this.skipUntil,
+    DateTime? date,
     this.loud = false,
     this.patrol = 0,
   })  : days = days ?? {},
+        date = date == null ? null : DateTime(date.year, date.month, date.day),
         missions = _cleanMissions(
             missions ?? (mission == null ? const [] : [mission]));
 
@@ -73,7 +79,19 @@ class CrowAlarm {
   String get mission => missions.isEmpty ? 'none' : missions.first;
   set mission(String m) => missions = _cleanMissions([m]);
 
+  /// La fecha concreta con la hora de la alarma, si la hay.
+  DateTime? get dateTime {
+    final d = date;
+    if (d == null || days.isNotEmpty) return null;
+    return DateTime(d.year, d.month, d.day, hour, minute);
+  }
+
+  /// true si tiene una fecha concreta que todavía no ha llegado.
+  bool get hasFutureDate => dateTime?.isAfter(DateTime.now()) ?? false;
+
   DateTime _nextRaw(DateTime from) {
+    final fixed = dateTime;
+    if (fixed != null && fixed.isAfter(from)) return fixed;
     for (int i = 0; i < 8; i++) {
       final d = DateTime(from.year, from.month, from.day + i, hour, minute);
       if (d.isAfter(from) && (days.isEmpty || days.contains(d.weekday))) {
@@ -106,6 +124,9 @@ class CrowAlarm {
         'missions': missions,
         'sound': sound,
         'skipUntil': skipUntil?.millisecondsSinceEpoch,
+        'date': date == null
+            ? null
+            : '${date!.year}-${date!.month}-${date!.day}',
         'loud': loud,
         'patrol': patrol,
       };
@@ -124,11 +145,37 @@ class CrowAlarm {
         skipUntil: j['skipUntil'] == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(j['skipUntil'] as int),
+        date: _parseDate(j['date']),
         loud: j['loud'] as bool? ?? false,
         patrol: (j['patrol'] as int? ?? 0).clamp(0, 2).toInt(),
       );
 
   CrowAlarm copy() => CrowAlarm.fromJson(toJson());
+
+  static DateTime? _parseDate(Object? v) {
+    if (v is! String) return null;
+    final parts = v.split('-').map(int.tryParse).toList();
+    if (parts.length != 3 || parts.any((x) => x == null)) return null;
+    return DateTime(parts[0]!, parts[1]!, parts[2]!);
+  }
+}
+
+const monthShort = [
+  'ene', 'feb', 'mar', 'abr', 'may', 'jun',
+  'jul', 'ago', 'sep', 'oct', 'nov', 'dic'
+];
+const monthLong = [
+  'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+  'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
+];
+const weekdayShort = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+
+/// "15 ene" (y el año si no es el actual). Con [weekday]: "jue 15 ene".
+String fmtDate(DateTime d, {bool weekday = false}) {
+  final now = DateTime.now();
+  final y = d.year == now.year ? '' : ' ${d.year}';
+  final w = weekday ? '${weekdayShort[d.weekday - 1]} ' : '';
+  return '$w${d.day} ${monthShort[d.month - 1]}$y';
 }
 
 class Achievement {
@@ -494,7 +541,8 @@ class AppStore extends ChangeNotifier {
       if (stillScheduled) continue;
       if (await Alarm.isRinging(a.id)) continue;
       // Una alarma de una sola vez que ya pasó no debe sonar mañana.
-      if (a.days.isEmpty && saved != null) {
+      if (a.days.isEmpty &&
+          (saved != null || (a.date != null && !a.hasFutureDate))) {
         a.enabled = false;
         changed = true;
         await Alarm.stop(a.id);
@@ -524,6 +572,8 @@ class AppStore extends ChangeNotifier {
 
   Future<void> toggle(CrowAlarm a, bool value) async {
     a.enabled = value;
+    // Si la fecha concreta ya pasó, vuelve a ser una alarma normal de una vez.
+    if (value && a.date != null && !a.hasFutureDate) a.date = null;
     if (value) {
       await _schedule(a);
     } else {

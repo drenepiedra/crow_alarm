@@ -1,7 +1,7 @@
 name: crow_alarm
 description: Despertador minimalista con un cuervo como mascota.
 publish_to: 'none'
-version: 1.1.0+4
+version: 1.1.1+5
 
 environment:
   sdk: '>=3.0.0 <4.0.0'

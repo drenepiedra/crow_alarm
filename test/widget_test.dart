@@ -76,4 +76,25 @@ void main() {
     expect(fmtDuration(480), '8 h');
     expect(fmtDuration(450), '7 h 30 min');
   });
+
+  test('alarma en fecha concreta', () {
+    final now = DateTime.now();
+    final target = DateTime(now.year, now.month, now.day + 20);
+    final a = CrowAlarm(id: 9, hour: 6, minute: 30, date: target);
+    expect(a.hasFutureDate, isTrue);
+    expect(a.nextTime(), DateTime(target.year, target.month, target.day, 6, 30));
+    final back = CrowAlarm.fromJson(a.toJson());
+    expect(back.date, DateTime(target.year, target.month, target.day));
+
+    // Fecha pasada: se comporta como una alarma normal de una vez.
+    final old = CrowAlarm(
+        id: 10, hour: 6, minute: 30,
+        date: DateTime(now.year, now.month, now.day - 3));
+    expect(old.hasFutureDate, isFalse);
+    expect(old.nextTime().isAfter(now), isTrue);
+
+    // Con días de la semana, la fecha se ignora.
+    final weekly = CrowAlarm(id: 11, hour: 6, minute: 30, days: {1}, date: target);
+    expect(weekly.dateTime, isNull);
+  });
 }

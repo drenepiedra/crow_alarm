@@ -66,7 +66,7 @@ class AlarmsPage extends StatelessWidget {
   }
 
   String _daysText(CrowAlarm a) => a.days.isEmpty
-      ? 'Una vez'
+      ? (a.date != null ? fmtDate(a.date!, weekday: true) : 'Una vez')
       : (a.days.length == 7
           ? 'Todos los días'
           : (a.days.length == 5 && !a.days.contains(6) && !a.days.contains(7)
@@ -292,6 +292,7 @@ class AlarmEditorPage extends StatefulWidget {
 class _AlarmEditorPageState extends State<AlarmEditorPage> {
   late int _hour, _minute;
   late Set<int> _days;
+  DateTime? _date;
   late List<String> _missions;
   String? _sound;
   late bool _loud;
@@ -305,6 +306,8 @@ class _AlarmEditorPageState extends State<AlarmEditorPage> {
     _hour = e?.hour ?? 7;
     _minute = e?.minute ?? 0;
     _days = {...?e?.days};
+    // Una fecha que ya pasó no se vuelve a mostrar al editar.
+    _date = (e != null && e.hasFutureDate) ? e.date : null;
     _missions = e == null ? ['math'] : [...e.missions];
     _sound = e?.sound;
     _loud = e?.loud ?? false;
@@ -333,8 +336,35 @@ class _AlarmEditorPageState extends State<AlarmEditorPage> {
     });
   }
 
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final picked = await showDialog<DateTime>(
+      context: context,
+      builder: (_) => _DatePickerDialog(
+        initial: _date ?? today,
+        first: today,
+      ),
+    );
+    if (picked == null) return;
+    setState(() {
+      _date = picked;
+      _days.clear(); // una fecha concreta es de una sola vez
+    });
+  }
+
   void _save() {
     final e = widget.existing;
+    final d = _date;
+    if (d != null &&
+        !DateTime(d.year, d.month, d.day, _hour, _minute)
+            .isAfter(DateTime.now())) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+            content: Text('Esa fecha y hora ya pasaron. Elige otra.')));
+      return;
+    }
     Navigator.pop(
       context,
       CrowAlarm(
@@ -342,6 +372,7 @@ class _AlarmEditorPageState extends State<AlarmEditorPage> {
         hour: _hour,
         minute: _minute,
         days: _days,
+        date: _days.isEmpty ? _date : null,
         label: _label.text.trim(),
         missions: _missions,
         sound: _sound,
@@ -386,7 +417,9 @@ class _AlarmEditorPageState extends State<AlarmEditorPage> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
+        // Margen extra abajo para no quedar pegado a la barra de gestos.
+        padding: EdgeInsets.fromLTRB(
+            16, 0, 16, 48 + MediaQuery.viewPaddingOf(context).bottom),
         children: [
           CrowCard(
             padding: const EdgeInsets.symmetric(vertical: 8),
@@ -416,8 +449,26 @@ class _AlarmEditorPageState extends State<AlarmEditorPage> {
               ),
             ),
           ),
+          _section('Nombre'),
+          TextField(
+            controller: _label,
+            textCapitalization: TextCapitalization.sentences,
+            textInputAction: TextInputAction.done,
+            scrollPadding: const EdgeInsets.only(bottom: 160),
+            decoration: InputDecoration(
+              hintText: 'Ej.: Gimnasio (opcional)',
+              prefixIcon: const Icon(Icons.edit_outlined),
+              filled: true,
+              fillColor: cs.surfaceContainerHighest,
+              border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  borderSide: BorderSide.none),
+            ),
+          ),
           _section('Repetir',
-              trailing: _days.isEmpty ? 'Una sola vez' : null),
+              trailing: _days.isNotEmpty
+                  ? null
+                  : (_date != null ? 'Solo ese día' : 'Una sola vez')),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -431,8 +482,10 @@ padding: const EdgeInsets.symmetric(horizontal: 2),
 child: AspectRatio(
 aspectRatio: 1,
 child: GestureDetector(
-                  onTap: () => setState(
-                      () => _days.contains(i) ? _days.remove(i) : _days.add(i)),
+                  onTap: () => setState(() {
+                    _days.contains(i) ? _days.remove(i) : _days.add(i);
+                    if (_days.isNotEmpty) _date = null;
+                  }),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 180),
                     alignment: Alignment.center,
@@ -451,6 +504,51 @@ child: GestureDetector(
                   ),
                 )))))),
             ],
+          ),
+          const SizedBox(height: 12),
+          Material(
+            color: _date != null ? kAccent : cs.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(16),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
+              onTap: _pickDate,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                child: Row(
+                  children: [
+                    Icon(Icons.event,
+                        color: _date != null
+                            ? const Color(0xFF141414)
+                            : cs.onSurface),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        _date == null
+                            ? 'O elige un día concreto del calendario'
+                            : 'El ${weekdayShort[_date!.weekday - 1]} ${_date!.day} de ${monthLong[_date!.month - 1]}${_date!.year == DateTime.now().year ? '' : ' de ${_date!.year}'}',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: _date != null
+                                ? const Color(0xFF141414)
+                                : cs.onSurface),
+                      ),
+                    ),
+                    if (_date != null)
+                      IconButton(
+                        tooltip: 'Quitar fecha',
+                        icon: const Icon(Icons.close,
+                            color: Color(0xFF141414)),
+                        onPressed: () => setState(() => _date = null),
+                      )
+                    else
+                      const Padding(
+                        padding: EdgeInsets.only(right: 8),
+                        child: Icon(Icons.chevron_right),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           ),
           _section('Misiones para apagarla',
               trailing: '${_missions.length} de $kMaxMissions'),
@@ -541,18 +639,6 @@ child: GestureDetector(
               ],
             ),
           ),
-          _section('Nombre'),
-          TextField(
-            controller: _label,
-            decoration: InputDecoration(
-              hintText: 'Ej.: Gimnasio (opcional)',
-              filled: true,
-              fillColor: cs.surfaceContainerHighest,
-              border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  borderSide: BorderSide.none),
-            ),
-          ),
         ],
       ),
     );
@@ -611,6 +697,143 @@ class _MissionTile extends StatelessWidget {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Calendario sencillo en español para elegir un día (sin días pasados).
+class _DatePickerDialog extends StatefulWidget {
+  final DateTime initial;
+  final DateTime first;
+  const _DatePickerDialog({required this.initial, required this.first});
+
+  @override
+  State<_DatePickerDialog> createState() => _DatePickerDialogState();
+}
+
+class _DatePickerDialogState extends State<_DatePickerDialog> {
+  late DateTime _month; // día 1 del mes visible
+  late DateTime _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = widget.initial.isBefore(widget.first)
+        ? widget.first
+        : widget.initial;
+    _month = DateTime(_selected.year, _selected.month);
+  }
+
+  bool get _canGoBack => _month.isAfter(
+      DateTime(widget.first.year, widget.first.month));
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
+    final lead = _month.weekday - 1; // lunes primero
+    return AlertDialog(
+      contentPadding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      content: SizedBox(
+        width: 320,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  tooltip: 'Mes anterior',
+                  onPressed: _canGoBack
+                      ? () => setState(() =>
+                          _month = DateTime(_month.year, _month.month - 1))
+                      : null,
+                  icon: const Icon(Icons.chevron_left),
+                ),
+                Expanded(
+                  child: Text(
+                    '${monthLong[_month.month - 1][0].toUpperCase()}${monthLong[_month.month - 1].substring(1)} ${_month.year}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w900),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Mes siguiente',
+                  onPressed: () => setState(() =>
+                      _month = DateTime(_month.year, _month.month + 1)),
+                  icon: const Icon(Icons.chevron_right),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                for (final l in dayLetters)
+                  Expanded(
+                    child: Center(
+                      child: Text(l,
+                          style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              color: cs.onSurface.withValues(alpha: 0.5))),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            GridView.count(
+              crossAxisCount: 7,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              children: [
+                for (var i = 0; i < lead; i++) const SizedBox.shrink(),
+                for (var d = 1; d <= daysInMonth; d++)
+                  _dayCell(DateTime(_month.year, _month.month, d), cs),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _selected),
+          child: const Text('Elegir'),
+        ),
+      ],
+    );
+  }
+
+  Widget _dayCell(DateTime day, ColorScheme cs) {
+    final past = day.isBefore(widget.first);
+    final selected = day == _selected;
+    final today = day == widget.first;
+    return Padding(
+      padding: const EdgeInsets.all(2),
+      child: Material(
+        color: selected ? kAccent : Colors.transparent,
+        shape: CircleBorder(
+            side: today && !selected
+                ? const BorderSide(color: kAccent, width: 2)
+                : BorderSide.none),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: past ? null : () => setState(() => _selected = day),
+          child: Center(
+            child: Text(
+              '${day.day}',
+              style: TextStyle(
+                fontWeight: selected ? FontWeight.w900 : FontWeight.w700,
+                color: past
+                    ? cs.onSurface.withValues(alpha: 0.25)
+                    : (selected ? const Color(0xFF141414) : cs.onSurface),
+              ),
+            ),
+          ),
         ),
       ),
     );
