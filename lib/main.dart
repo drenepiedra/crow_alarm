@@ -2,10 +2,12 @@ import 'dart:async';
 import 'package:alarm/alarm.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'home_page.dart';
+import 'onboarding_page.dart';
 import 'permissions.dart';
 import 'ring_page.dart';
+import 'shell.dart';
 import 'store.dart';
+import 'theme.dart';
 
 final navKey = GlobalKey<NavigatorState>();
 final store = AppStore();
@@ -114,6 +116,8 @@ class _CrowAlarmAppState extends State<CrowAlarmApp>
       await _syncRinging();
     } catch (_) {}
     if (!mounted) return;
+    // Durante el onboarding los permisos se piden en su propio paso.
+    if (!store.onboarded) return;
     AlarmPermissions.requestNotifications();
     await _checkPermissions();
   }
@@ -202,7 +206,7 @@ class _CrowAlarmAppState extends State<CrowAlarmApp>
       _syncRinging();
       store.restoreSchedules();
       store.refreshDaily();
-      _checkPermissions();
+      if (store.onboarded) _checkPermissions();
     }
   }
 
@@ -214,27 +218,6 @@ class _CrowAlarmAppState extends State<CrowAlarmApp>
     super.dispose();
   }
 
-  ThemeData _theme(Brightness b) {
-    final dark = b == Brightness.dark;
-    final bg = dark ? Colors.black : Colors.white;
-    final fg = dark ? Colors.white : Colors.black;
-    return ThemeData(
-      useMaterial3: true,
-      brightness: b,
-      scaffoldBackgroundColor: bg,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: Colors.black,
-        brightness: b,
-      ).copyWith(surface: bg, onSurface: fg, primary: fg, onPrimary: bg),
-      appBarTheme: AppBarTheme(
-          backgroundColor: bg,
-          foregroundColor: fg,
-          elevation: 0,
-          scrolledUnderElevation: 0),
-      dialogTheme: DialogThemeData(backgroundColor: bg),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -244,10 +227,12 @@ class _CrowAlarmAppState extends State<CrowAlarmApp>
         debugShowCheckedModeBanner: false,
         navigatorKey: navKey,
         themeMode: store.dark ? ThemeMode.dark : ThemeMode.light,
-        theme: _theme(Brightness.light),
-        darkTheme: _theme(Brightness.dark),
+        theme: buildTheme(Brightness.light),
+        darkTheme: buildTheme(Brightness.dark),
         home: _ready
-            ? HomePage(store: store)
+            ? (store.onboarded
+                ? MainShell(store: store)
+                : OnboardingPage(store: store))
             : const Scaffold(
                 body: Center(
                   child: Column(

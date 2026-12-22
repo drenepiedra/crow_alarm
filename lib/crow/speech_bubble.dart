@@ -26,10 +26,10 @@ class SpeechBubble extends StatelessWidget {
           child: Text(
             text,
             style: TextStyle(
-              // Opcional: añade la fuente "Caveat" (ver PASOS.md). Si no está, usa la normal.
+              // Fuente manuscrita incluida en assets/fonts.
               fontFamily: 'Caveat',
-              fontSize: loud ? 28 : 21,
-              fontWeight: loud ? FontWeight.w900 : FontWeight.w600,
+              fontSize: loud ? 30 : 23,
+              fontWeight: loud ? FontWeight.w700 : FontWeight.w500,
               color: cs.onSurface,
               height: 1.1,
             ),

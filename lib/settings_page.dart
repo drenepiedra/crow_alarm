@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'crow/crow_view.dart';
 import 'native_extras.dart';
+import 'onboarding_page.dart';
 import 'permissions.dart';
-import 'stats_page.dart';
+import 'shell.dart';
 import 'store.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -137,34 +139,6 @@ class SettingsPage extends StatelessWidget {
       ),
     );
     if (selected != null) await store.setSettings(vibration: selected);
-  }
-
-  Future<void> _pickAccessory(BuildContext context) async {
-    final selected = await showDialog<String>(
-      context: context,
-      builder: (c) => SimpleDialog(
-        title: const Text('Accesorio del cuervo'),
-        children: [
-          for (final e in accessoryNames.entries)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(c, e.key),
-              child: Row(
-                children: [
-                  Icon(
-                    store.accessory == e.key
-                        ? Icons.check_circle
-                        : Icons.circle_outlined,
-                    size: 22,
-                  ),
-                  const SizedBox(width: 12),
-                  Text(e.value, style: const TextStyle(fontSize: 16)),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-    if (selected != null) await store.setSettings(acc: selected);
   }
 
   Future<void> _editName(BuildContext context) async {
@@ -401,8 +375,9 @@ class SettingsPage extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.checkroom_outlined),
               title: const Text('Accesorio'),
-              subtitle: Text(accessoryNames[store.accessory] ?? 'Ninguno'),
-              onTap: () => _pickAccessory(context),
+              subtitle: Text(
+                  '${accessoryById(store.accessory).name} · cámbialo en el Nido'),
+              onTap: () => MainShell.goTo(context, 2),
             ),
             SwitchListTile(
               secondary: const Icon(Icons.ac_unit),
@@ -417,10 +392,7 @@ class SettingsPage extends StatelessWidget {
               title: const Text('Logros y estadísticas'),
               subtitle: Text(
                   'Racha actual ${store.streak} · mejor ${store.bestStreak} · ${store.totalWakes} despertares'),
-              onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => StatsPage(store: store))),
+              onTap: () => MainShell.goTo(context, 3),
             ),
             const _SectionTitle('Datos'),
             ListTile(
@@ -434,6 +406,15 @@ class SettingsPage extends StatelessWidget {
               onTap: () => _import(context),
             ),
             const _SectionTitle('Pruebas y permisos'),
+            ListTile(
+              title: const Text('Ver la introducción otra vez'),
+              leading: const Icon(Icons.replay_outlined),
+              onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) =>
+                          OnboardingPage(store: store, replay: true))),
+            ),
             ListTile(
               title: const Text('Probar alarma (10 segundos)'),
               leading: const Icon(Icons.play_arrow_outlined),
