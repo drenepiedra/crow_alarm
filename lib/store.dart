@@ -513,6 +513,11 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> _schedule(CrowAlarm a, {DateTime? at}) async {
+    // Una alarma con fecha concreta que ya pasó no se reprograma sola.
+    if (at == null && a.date != null && a.days.isEmpty && !a.hasFutureDate) {
+      await Alarm.stop(a.id);
+      return;
+    }
     await Alarm.set(
       alarmSettings: AlarmSettings(
         id: a.id,
@@ -705,7 +710,12 @@ class AppStore extends ChangeNotifier {
 
   /// Crea una alarma de una sola vez para dormir [minutes] minutos.
   Future<CrowAlarm> sleepFor(int minutes, {List<String>? missions}) async {
-    final at = DateTime.now().add(Duration(minutes: minutes));
+    final exact = DateTime.now().add(Duration(minutes: minutes));
+    // Redondea al minuto siguiente para no sonar antes de lo pedido.
+    final at = DateTime(
+            exact.year, exact.month, exact.day, exact.hour, exact.minute)
+        .add(Duration(
+            minutes: exact.second > 0 || exact.millisecond > 0 ? 1 : 0));
     final a = CrowAlarm(
       id: newId(),
       hour: at.hour,
